@@ -339,3 +339,32 @@ Known Issues:
 
 Next:
 - Phase 9 — Sell/Economy (Sell Station, 원자적 판매, Shells 통화, 트릭 배수 자리)
+
+## 2026-08-27 — Phase 9: Sell and Economy
+
+Implemented:
+- WorldDefinitions + WorldService — 월드 배치물을 코드로 정의하고 기동 시 생성.
+  기존에 TestPond가 .rbxl에만 있어 저장소에서 재현할 수 없던 문제를 함께 해결했다.
+  FishService가 Start에서 존을 읽으므로 WorldService는 Init에서 만든다(이름 오름차순상 Start는 너무 늦다)
+- Economy 리모트 3종: SellRequest / SellResult / CashChanged
+- EconomyService — 스펙 §32 순서를 그대로: 검증 → 가치 계산 → 아이템 제거 → 현금 지급 → 거래 기록.
+  InventoryService.TakeSlot이 슬롯을 먼저 비우므로 같은 물고기를 두 번 팔 수 없다
+- computeValue를 한 곳에 모아 트릭 배수·변종 배수가 붙을 자리를 남겨 뒀다 (스펙 §25~26)
+- 입력 R(Sell, 전부 판매), EconomyController(판매대 근접 감지), HUD 좌상단 Cash + 판매 힌트
+
+Verified (Play 모드, 2026-08-27):
+- **스펙 §50 수용 루트 전 구간 완주** (보스 이전): Spawn → Rod → Cast → Bite → Hook → Reel →
+  Land → Flop → Grab → Defeat → Store → Sell → Cash. 3회 반복, 끊김 없음
+- 판매액 정확: Tiny Fin 8 × 2마리 = 8 → 24 Shells
+- 거리 검증(21 거부 / 9.5 성공), 빈 가방 스팸 15회, 잘못된 슬롯 인자 5종 전부 차단
+- WorldService 멱등성: 이미 있는 TestPond는 재생성하지 않음
+- 회귀: Phase 0~8 PASS, 런타임 에러 0
+
+Known Issues:
+- 트릭 시스템(스펙 §25) 미구현. computeValue에 자리만 있고 배수는 항상 1이다
+- 변종(Large/Golden 등, 스펙 §27) 미구현 — GoldenTinyFin은 별도 종으로만 존재
+- 가방 4칸 초과 거부 여전히 미검증 (물고기 4마리 포획 시간). Phase 10에서 확인
+- 판매 UI가 스펙 §32의 내역 표시(Base/배수/합계) 없이 로그와 합계만 있다
+
+Next:
+- Phase 10 — Equipment Shop (Heavy Rod 구매, Shells 소비, 소유 목록 갱신)

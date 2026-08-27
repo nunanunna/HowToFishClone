@@ -174,6 +174,25 @@ function InventoryService.GetSlots(player: Player): Slots
 	return getSlots(player)
 end
 
+-- EconomyService 연동 ---------------------------------------------------------
+
+-- 슬롯을 비우고 기록을 넘긴다. 판매의 "아이템 소비" 단계다.
+-- 슬롯을 먼저 비우므로 같은 물고기를 두 번 팔 수 없다 (스펙 §32).
+function InventoryService.TakeSlot(player: Player, index: number): FishService.FishRecord?
+	local slots = getSlots(player)
+	local record = slots[index]
+	if not record then
+		return nil
+	end
+	slots[index] = nil
+	publish(player)
+	return record
+end
+
+function InventoryService.GetSlotCount(): number
+	return SLOT_COUNT
+end
+
 function InventoryService:Init()
 	local folder = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Inventory")
 	remotes = {
