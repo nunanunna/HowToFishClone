@@ -35,6 +35,22 @@ local LAND_DISTANCE = 7 -- 플레이어와 이 거리 안이면 육지에 끌어
 -- 세션이 Hooked에 영원히 갇히는 것을 막고, 포기 수단도 겸한다.
 local HOOK_SLACK_LIMIT = 12
 
+-- 착지 후 플로핑 (스펙 §20: 이 부분이 게임의 핵심 코미디 요소)
+-- 클램프는 "폭주 방지" 상한이지 움직임을 억제하는 값이 아니다.
+-- 각속도는 임펄스보다 지면 충돌에서 더 크게 발생한다(측정: 스핀 계수를 절반으로 줄여도 최대치는 오히려 상승).
+-- 얇고 가벼운 파트의 충돌 회전은 자연스러운 결과라 억누르면 퍼덕임이 기계적으로 보인다.
+local FLOP_MAX_LINEAR = 60 -- studs/s. 이 이상이면 맵을 관통하거나 날아가 버린다
+local FLOP_MAX_ANGULAR = 60 -- rad/s (약 9.5회전/초). 이 이상은 물리 폭주로 본다
+-- FlopPower를 그대로 delta-v로 쓰면 중력(196 studs/s²) 대비 너무 작아 제자리 진동만 한다.
+-- 눈에 보이게 튀려면 최소 1스터드는 떠야 해서 배율을 둔다. 종별 차이는 데이터가 그대로 유지한다.
+local FLOP_IMPULSE_SCALE = 2.2
+-- 물고기 파트는 얇아서 관성모멘트가 작다. 이 값을 올리면 임펄스 한 번에 각속도 한계를 넘어버려
+-- 클램프가 매 프레임 개입하고(1프레임 지연) 회전이 기계적으로 보인다. 한계 아래에 머물도록 잡는다.
+local FLOP_SPIN_FACTOR = 0.09
+local FLOP_FRICTION = 0.3 -- 낮아야 착지 후 미끄러진다
+local FLOP_ELASTICITY = 0.45 -- 바운스
+local KILL_PLANE_Y = -50
+
 type Fish = {
 	id: string,
 	speciesId: string,
@@ -53,6 +69,7 @@ type Fish = {
 	nextSurgeAt: number,
 	surgeUntil: number,
 	slackSeconds: number, -- 릴을 놓고 있는 누적 시간
+	nextFlopAt: number,
 }
 
 local FishService = {}
@@ -150,6 +167,7 @@ local function spawnFish(zone: BasePart)
 		nextSurgeAt = 0,
 		surgeUntil = 0,
 		slackSeconds = 0,
+		nextFlopAt = 0,
 	}
 end
 
@@ -250,6 +268,54 @@ local function clearHook(fish: Fish)
 	fish.biteUntil = nil
 end
 
+-- 착지 물고기를 물리 객체로 전환한다. 여기부터가 게임의 코미디 파트.
+local function beginFlopping(fish: Fish, now: number)
+	local def = FishDefinitions[fish.speciesId]
+	local part = fish.part
+	local size = part.Size
+	local volume = math.max(size.X * size.Y * size.Z, 0.001)
+	-- 정의된 질량이 실제 물리 질량이 되도록 밀도를 역산한다 (Roblox 허용 범위로 클램프)
+	local density = math.clamp(def.Physics.Mass / volume, 0.01, 100)
+	part.CustomPhysicalProperties = PhysicalProperties.new(density, FLOP_FRICTION, FLOP_ELASTICITY, 1, 1)
+	part.Anchored = false
+	part.CanCollide = true
+	part.CanQuery = true
+	-- 보상으로 이어지는 물체라 물리 소유권은 서버가 쥔다 (스펙 §44)
+	part:SetNetworkOwner(nil)
+	fish.nextFlopAt = now + rng:NextNumber(def.Physics.FlopIntervalMin, def.Physics.FlopIntervalMax)
+end
+
+local function stepLanded(fish: Fish, now: number)
+	local part = fish.part
+	if part.Position.Y < KILL_PLANE_Y then
+		part:Destroy()
+		return
+	end
+
+	local def = FishDefinitions[fish.speciesId]
+	if now >= fish.nextFlopAt then
+		fish.nextFlopAt = now + rng:NextNumber(def.Physics.FlopIntervalMin, def.Physics.FlopIntervalMax)
+		local mass = part.AssemblyMass
+		-- 위로 튀되 옆으로 삐뚤어지게 — 예측 가능한 점프가 아니라 퍼덕임이 되도록
+		local dir = Vector3.new(rng:NextNumber(-0.6, 0.6), 1, rng:NextNumber(-0.6, 0.6)).Unit
+		part:ApplyImpulse(dir * def.Physics.FlopPower * FLOP_IMPULSE_SCALE * mass)
+		local axis = Vector3.new(rng:NextNumber(-1, 1), rng:NextNumber(-1, 1), rng:NextNumber(-1, 1))
+		if axis.Magnitude > 0.001 then
+			part:ApplyAngularImpulse(axis.Unit * def.Physics.FlopPower * mass * FLOP_SPIN_FACTOR)
+		end
+	end
+
+	-- 서버 폭주/맵 관통 방지 (스펙 §20)
+	local v = part.AssemblyLinearVelocity
+	if v.Magnitude > FLOP_MAX_LINEAR then
+		part.AssemblyLinearVelocity = v.Unit * FLOP_MAX_LINEAR
+	end
+	local av = part.AssemblyAngularVelocity
+	if av.Magnitude > FLOP_MAX_ANGULAR then
+		part.AssemblyAngularVelocity = av.Unit * FLOP_MAX_ANGULAR
+	end
+end
+
 local function landFish(fish: Fish, player: Player)
 	local def = FishDefinitions[fish.speciesId]
 	local character = player.Character
@@ -277,6 +343,7 @@ local function landFish(fish: Fish, player: Player)
 	fish.part.CFrame = CFrame.new(landPos)
 	clearHook(fish)
 	setFishState(fish, "Landed")
+	beginFlopping(fish, os.clock())
 	FishingService.NotifyLanded(player, fish.id)
 	Log.info(TAG, def.DisplayName .. " 착지")
 end
@@ -454,8 +521,9 @@ local function step(dt: number)
 			stepBiting(fish, now)
 		elseif fish.state == "Hooked" then
 			stepHooked(fish, dt, now)
+		elseif fish.state == "Landed" then
+			stepLanded(fish, now)
 		end
-		-- Landed: Phase 5의 플로핑 물리가 소유한다. 여기서는 아무것도 하지 않는다.
 	end
 end
 
