@@ -18,6 +18,12 @@ local LoadoutController = {}
 LoadoutController.Equipped = ToolDefinitions.DefaultEquipped
 LoadoutController.EquippedChanged = Signal.new()
 
+local owned: { [string]: boolean } = {}
+
+function LoadoutController.Owns(toolId: string): boolean
+	return owned[toolId] == true
+end
+
 function LoadoutController.GetDefinition()
 	return ToolDefinitions.Tools[LoadoutController.Equipped]
 end
@@ -32,7 +38,7 @@ function LoadoutController:Start()
 	local equip = folder:WaitForChild("Equip") :: RemoteEvent
 	local equipChanged = folder:WaitForChild("EquipChanged") :: RemoteEvent
 
-	for slot = 1, 4 do
+	for slot = 1, ToolDefinitions.MaxSlot do
 		local toolId = ToolDefinitions.SlotLookup[slot]
 		if toolId then
 			InputController.GetAction("Slot" .. slot).Began:Connect(function()
@@ -41,7 +47,13 @@ function LoadoutController:Start()
 		end
 	end
 
-	equipChanged.OnClientEvent:Connect(function(toolId: string)
+	equipChanged.OnClientEvent:Connect(function(toolId: string, ownedList: { string }?)
+		if ownedList then
+			owned = {}
+			for _, id in ipairs(ownedList) do
+				owned[id] = true
+			end
+		end
 		if not ToolDefinitions.Tools[toolId] then
 			return
 		end

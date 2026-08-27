@@ -25,6 +25,8 @@ local ACTION_BINDINGS: { [string]: { any } } = {
 	Slot2 = { Enum.KeyCode.Two },
 	Slot3 = { Enum.KeyCode.Three },
 	Slot4 = { Enum.KeyCode.Four },
+	Slot5 = { Enum.KeyCode.Five },
+	Buy = { Enum.KeyCode.G, Enum.KeyCode.ButtonX },
 }
 
 local MOVE_KEYS: { [Enum.KeyCode]: Vector3 } = {

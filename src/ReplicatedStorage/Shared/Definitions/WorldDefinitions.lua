@@ -38,6 +38,14 @@ local WorldDefinitions = {
 			Material = Enum.Material.WoodPlanks,
 			CanCollide = true,
 		},
+		{
+			Name = "ShopStation",
+			Size = Vector3.new(8, 5, 8),
+			Position = Vector3.new(-14, 2.5, -6),
+			Color = Color3.fromRGB(120, 160, 130),
+			Material = Enum.Material.WoodPlanks,
+			CanCollide = true,
+		},
 	},
 }
 

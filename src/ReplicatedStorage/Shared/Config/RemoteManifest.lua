@@ -47,6 +47,10 @@ local RemoteManifest: { [string]: { [string]: RemoteClassName } } = {
 		SellResult = "RemoteEvent",
 		-- S→C: 보유 통화 통지
 		CashChanged = "RemoteEvent",
+		-- C→S: 구매 요청 (인자: 품목 Id). 가격·잔액은 서버가 확인한다.
+		PurchaseRequest = "RemoteEvent",
+		-- S→C: 구매 결과 (인자: 성공 여부, 품목 Id, 사유)
+		PurchaseResult = "RemoteEvent",
 	},
 	Quest = {},
 	Interaction = {

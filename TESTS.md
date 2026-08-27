@@ -1,7 +1,7 @@
 # Core Regression
 
 상태 표기: `[x]` = 플레이테스트로 검증됨. 코드가 맞아 보인다는 이유로 체크하지 않는다.
-마지막 전체 실행: 2026-08-27 (Phase 9)
+마지막 전체 실행: 2026-08-27 (Phase 10)
 
 ## 수용 테스트 — 스펙 §50 루트 (보스 이전 구간)
 
@@ -11,7 +11,8 @@ Spawn → Rod 장착 → Cast → Bite → Hook → Reel → Land → Flop → *
 
 - [x] 전 구간 무중단 완주 (3회 반복, 마지막은 2마리 연속)
 - [x] 판매액 정확: Tiny Fin 8 Shells × 2마리 = 8 → 24 Shells
-- [ ] Heavy Rod 구매 — Phase 10
+- [x] **Heavy Rod 구매**: 물고기 7마리를 실제로 낚아 62 Shells를 벌고 60에 구매 (잔액 2),
+      장착 후 캐스트 거리 36.6 → 70.7스터드로 실측 차이 확인
 - [ ] 퀘스트 진행 — Phase 11
 - [ ] 보스 해금·처치 — Phase 12
 
@@ -166,6 +167,20 @@ Spawn → Rod 장착 → Cast → Bite → Hook → Reel → Land → Flop → *
 - [ ] 가방 4칸 초과 거부 — NOT TESTED (물고기 4마리 포획 시간 문제).
       findFreeSlot이 ConsumeForInventory보다 먼저 검사되므로 물고기 손실 위험은 없다. Phase 10에서 확인.
 - [ ] 두 플레이어 동시 판매 경합 — NOT TESTED (멀티클라이언트 불가) — Phase 13
+
+## Phase 10 — Equipment Shop
+
+- [x] WorldService가 ShopStation 생성, 근접 시 힌트 "G HeavyRod 구매 · 60 Shells"
+- [x] 잔액 0에서 구매 시도 거부
+- [x] 미소유 Heavy Rod 슬롯5 장착 시도 거부 (Basic Rod 유지)
+- [x] 실제 구매: 62 → 2 Shells, 소유 목록에 추가, 슬롯5로 장착 가능
+- [x] 성능 차이 실측: 풀차지 캐스트 거리 Basic 36.6 → Heavy 70.7스터드
+- [x] 악용 — 구매 리모트 스팸 10회 + 비판매 품목/미정의/숫자/nil 4종: 전부 거부
+- [x] 악용 — 중복 구매 9회: 현금 변화 없음 (AlreadyOwned)
+- [x] **가방 4칸 초과 거부** (Phase 8~9 미검증 항목 해소):
+      4/4 상태에서 5번째 저장 시도 → 거부되고 물고기는 월드에 그대로 남음 (손실 없음)
+- [x] 물고기 리스폰: 8마리 중 3마리 제거 → 26초 후 8마리로 자동 복구
+- [ ] 벽 너머 구매/판매 차단 — NOT TESTED (테스트 맵에 가림막 없음)
 
 ## 환경 제약 (테스트 시 주의)
 

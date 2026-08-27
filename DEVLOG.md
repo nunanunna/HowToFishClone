@@ -368,3 +368,48 @@ Known Issues:
 
 Next:
 - Phase 10 — Equipment Shop (Heavy Rod 구매, Shells 소비, 소유 목록 갱신)
+
+## 2026-08-27 — Phase 10: Equipment Shop
+
+Implemented:
+- RodDefinitions에 HeavyRod — 더 멀리 던지고(Forward 80→125) 더 강하게 감지만(ReelPower 1→1.35)
+  캐스트가 느리다(쿨다운 1.0→1.35). 트레이드오프가 있어야 선택이 의미를 갖는다
+- RodDefinition.ReelPower 도입 → FishingService.GetReelPower로 노출, FishService의 릴 속도에 곱한다
+- ShopDefinitions — 품목과 가격. 가격은 서버만 신뢰하고 클라이언트는 표시용으로만 읽는다
+- Economy 리모트에 PurchaseRequest / PurchaseResult 추가
+- EconomyService.onPurchaseRequest — 판매와 같은 원칙으로 **차감 먼저, 지급 나중**.
+  Grant가 false(이미 소유)면 차감을 되돌린다
+- LoadoutService.Grant — 소유권을 늘리는 유일한 경로. EquipChanged에 소유 목록을 함께 실어
+  클라이언트가 상점에서 "이미 가진 것"을 걸러낼 수 있게 했다
+- WorldDefinitions에 ShopStation 추가, 입력 G(Buy)와 숫자키 5(슬롯5) 추가
+
+Fixed during verification (테스트가 잡은 실제 결함 1건):
+- **물고기 고갈**: 8마리를 다 잡으면 수역이 비어 게임이 멈춘다. 리스폰이 아예 없었다.
+  → FishService.restock: 8초 간격으로 수역별 개체수를 확인해 목표(FishPopulation)보다 적으면 한 마리 보충.
+  Landed 이후 상태는 "이미 잡힌 것"으로 보고 개체수에 세지 않는다.
+- 밸런스: Heavy Rod 가격 80 → 60. 한 사이클 40초, Tiny Fin 8 Shells 기준으로 80이면
+  스펙 §7이 요구하는 "5~8분에 첫 장비 구매" 리듬을 넘긴다
+
+Verified (Play 모드, 2026-08-27):
+- **스펙 §50 수용 루트에 Buy Heavy Rod 단계 추가 완주**: 물고기 7마리를 실제로 낚아
+  62 Shells를 벌고 60에 구매(잔액 2), 장착 후 캐스트 거리 36.6 → 70.7스터드 실측
+- 가방 4칸 초과 거부 확인 (Phase 8~9에서 미검증으로 남겼던 항목):
+  5번째 저장이 거부되고 물고기는 월드에 그대로 남는다 — 손실 없음
+- 물고기 리스폰: 3마리 제거 후 26초 만에 8마리 복구
+- 악용: 구매 스팸 10회, 잘못된 품목 4종, 중복 구매 9회, 잔액 부족, 미소유 장착 전부 차단
+- 판매액 누적 정확: 39(8×3+15) → 85 → 별도 세션 38 → 54 → 62
+- 회귀: Phase 0~9 PASS, 런타임 에러 0
+
+테스트 하네스에서 배운 것:
+- 구매처럼 자원 축적이 필요한 검증은 exec VM에서 서버 상태를 조작할 수 없으므로
+  실제로 게임을 플레이해 벌어야 한다. 낚시~판매 루프를 `_G` 헬퍼로 만들어 반복 호출했다.
+- 저장 단계는 넉백으로 물고기가 멀어져 첫 시도가 실패할 수 있다. 재시도 루프가 필요하다
+  (파트가 파괴되었는지로 성공을 판정).
+
+Known Issues:
+- 트릭 시스템(스펙 §25) 여전히 미구현. computeValue에 자리만 있다
+- 도구·낚싯대 시각 모델 없음 (아트 후순위)
+- 상점 UI가 목록이 아니라 "다음 품목 하나"만 제안한다. 품목이 늘면 목록 UI가 필요하다
+
+Next:
+- Phase 11 — Quests (스펙 §33의 QuestDefinition 기반 범용 엔진, 퀘스트 3개)

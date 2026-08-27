@@ -10,14 +10,19 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Log = require(Shared.Utils.Log)
 local FishDefinitions = require(Shared.Definitions.FishDefinitions)
 
+local ShopDefinitions = require(Shared.Definitions.ShopDefinitions)
+
 local FishService = require(script.Parent.FishService)
 local InventoryService = require(script.Parent.InventoryService)
+local LoadoutService = require(script.Parent.LoadoutService)
 
 local TAG = "EconomyService"
 
 local STARTING_CASH = 0
 local SELL_RANGE = 16
 local SELL_COOLDOWN = 0.25
+local SHOP_RANGE = 16
+local PURCHASE_COOLDOWN = 0.4
 
 type Transaction = { speciesId: string, value: number }
 
@@ -25,8 +30,15 @@ local EconomyService = {}
 
 local cash: { [Player]: number } = {}
 local lastSellAt: { [Player]: number } = {}
+local lastPurchaseAt: { [Player]: number } = {}
 local transactions: { [Player]: { Transaction } } = {}
-local remotes: { SellRequest: RemoteEvent, SellResult: RemoteEvent, CashChanged: RemoteEvent }
+local remotes: {
+	SellRequest: RemoteEvent,
+	SellResult: RemoteEvent,
+	CashChanged: RemoteEvent,
+	PurchaseRequest: RemoteEvent,
+	PurchaseResult: RemoteEvent,
+}
 
 local function getCash(player: Player): number
 	local amount = cash[player]
@@ -52,12 +64,12 @@ local function computeValue(record: FishService.FishRecord): number
 	return math.max(1, math.floor(value))
 end
 
-local function findSellStation(): BasePart?
+local function findStation(name: string): BasePart?
 	local folder = workspace:FindFirstChild("Interactables")
 	if not folder then
 		return nil
 	end
-	local station = folder:FindFirstChild("SellStation")
+	local station = folder:FindFirstChild(name)
 	return (station and station:IsA("BasePart")) and station or nil
 end
 
@@ -99,7 +111,7 @@ local function onSellRequest(player: Player, slotIndex: any)
 	if not hrp then
 		return
 	end
-	local station = findSellStation()
+	local station = findStation("SellStation")
 	if not station then
 		return
 	end
@@ -140,6 +152,60 @@ local function onSellRequest(player: Player, slotIndex: any)
 	Log.info(TAG, ("%s 판매 %d마리 +%d Shells (보유 %d)"):format(player.Name, #sold, total, getCash(player)))
 end
 
+-- 구매. 판매와 같은 원칙: 차감이 먼저, 지급이 나중.
+-- 지급을 먼저 하고 차감이 실패하면 공짜로 얻게 된다.
+local function onPurchaseRequest(player: Player, toolId: any)
+	local now = os.clock()
+	if now - (lastPurchaseAt[player] or -math.huge) < PURCHASE_COOLDOWN then
+		return
+	end
+	lastPurchaseAt[player] = now
+
+	local function fail(reason: string)
+		remotes.PurchaseResult:FireClient(player, false, toolId, reason)
+	end
+
+	if typeof(toolId) ~= "string" then
+		return
+	end
+	local entry = ShopDefinitions.ById[toolId]
+	if not entry then
+		return fail("NotForSale")
+	end
+
+	local hrp = getAliveCharacter(player)
+	if not hrp then
+		return
+	end
+	local station = findStation("ShopStation")
+	if not station then
+		return fail("NoStation")
+	end
+	if (hrp.Position - station.Position).Magnitude > SHOP_RANGE then
+		return fail("TooFar")
+	end
+
+	if LoadoutService.Owns(player, toolId) then
+		return fail("AlreadyOwned")
+	end
+	local balance = getCash(player)
+	if balance < entry.Price then
+		return fail("NotEnoughCash")
+	end
+
+	-- 차감 먼저
+	cash[player] = balance - entry.Price
+	-- 그다음 지급. Grant가 false면 이미 갖고 있었다는 뜻이므로 차감을 되돌린다.
+	if not LoadoutService.Grant(player, toolId) then
+		cash[player] = balance
+		return fail("AlreadyOwned")
+	end
+
+	publishCash(player)
+	remotes.PurchaseResult:FireClient(player, true, toolId, nil)
+	Log.info(TAG, ("%s 구매: %s -%d Shells (잔액 %d)"):format(player.Name, toolId, entry.Price, getCash(player)))
+end
+
 function EconomyService.GetCash(player: Player): number
 	return getCash(player)
 end
@@ -154,11 +220,14 @@ function EconomyService:Init()
 		SellRequest = folder:WaitForChild("SellRequest") :: RemoteEvent,
 		SellResult = folder:WaitForChild("SellResult") :: RemoteEvent,
 		CashChanged = folder:WaitForChild("CashChanged") :: RemoteEvent,
+		PurchaseRequest = folder:WaitForChild("PurchaseRequest") :: RemoteEvent,
+		PurchaseResult = folder:WaitForChild("PurchaseResult") :: RemoteEvent,
 	}
 end
 
 function EconomyService:Start()
 	remotes.SellRequest.OnServerEvent:Connect(onSellRequest)
+	remotes.PurchaseRequest.OnServerEvent:Connect(onPurchaseRequest)
 	Players.PlayerAdded:Connect(function(player)
 		transactions[player] = {}
 		publishCash(player)
@@ -166,6 +235,7 @@ function EconomyService:Start()
 	Players.PlayerRemoving:Connect(function(player)
 		cash[player] = nil
 		lastSellAt[player] = nil
+		lastPurchaseAt[player] = nil
 		transactions[player] = nil
 	end)
 	for _, player in ipairs(Players:GetPlayers()) do
