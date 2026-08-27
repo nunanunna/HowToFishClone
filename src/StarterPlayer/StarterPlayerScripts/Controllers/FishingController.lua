@@ -7,6 +7,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Log = require(Shared.Utils.Log)
+local Signal = require(Shared.Utils.Signal)
 
 local InputController = require(script.Parent.InputController)
 
@@ -14,9 +15,12 @@ local TAG = "FishingController"
 
 local FishingController = {}
 
--- 다른 컨트롤러(HUD 등)가 읽어갈 수 있게 최신 값을 보관한다
+-- 다른 컨트롤러(HUD 등)가 읽어갈 수 있게 최신 값을 보관하고, 변화는 시그널로 알린다.
+-- 시그널은 모듈 스코프에서 만들어 두므로 컨트롤러 기동 순서와 무관하게 연결할 수 있다.
 FishingController.State = "Idle"
 FishingController.Tension = 0
+FishingController.StateChanged = Signal.new()
+FishingController.TensionChanged = Signal.new()
 
 local function tensionBand(value: number): string
 	if value >= 80 then
@@ -74,6 +78,7 @@ function FishingController:Start()
 
 	stateChanged.OnClientEvent:Connect(function(state: string)
 		FishingController.State = state
+		FishingController.StateChanged:Fire(state)
 		Log.debug(TAG, "낚시 상태: " .. tostring(state))
 		-- 입질을 성공시킨 그 손가락으로 바로 릴링에 들어간다
 		if state == "Hooked" and held and pendingRelease ~= "Reel" then
@@ -84,6 +89,7 @@ function FishingController:Start()
 
 	tensionChanged.OnClientEvent:Connect(function(tension: number)
 		FishingController.Tension = tension
+		FishingController.TensionChanged:Fire(tension)
 		local band = tensionBand(tension)
 		if band ~= lastBand then
 			lastBand = band

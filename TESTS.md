@@ -1,7 +1,7 @@
 # Core Regression
 
 상태 표기: `[x]` = 플레이테스트로 검증됨. 코드가 맞아 보인다는 이유로 체크하지 않는다.
-마지막 전체 실행: 2026-08-27 (Phase 4)
+마지막 전체 실행: 2026-08-27 (Phase 4.5)
 
 ## Phase 0 — Architecture
 
@@ -60,6 +60,18 @@
 - [x] 리스폰 후 풀 루프 재현 (캐스트→후킹→릴링→착지)
 - [x] 악용 — HookAttempt/ReelStart/ReelStop 32회 스팸 + 잘못된 인자: 전부 무시, 에러 0
 - [ ] 라인 최대거리(150) 초과 회수 — 부분 검증 (후퇴 테스트 중 LineTooLong 발동 관측, 전용 케이스 미작성)
+
+## Phase 4.5 — 최소 HUD
+
+- [x] GameUI 생성: Reticle / BitePrompt / Hint / TensionBar(+Fill), ResetOnSpawn=false
+- [x] 상태별 힌트 전환: Idle / Charging / BobberFloating / Biting("지금 클릭!") / Hooked
+- [x] 입질 프롬프트: Biting 동안 표시 후 자동 숨김 (스케일 펄스 포함)
+- [x] 텐션 바: Hooked일 때만 표시, Fill 0 → 0.95까지 추종, 세션 종료 시 숨김·리셋
+- [x] 텐션 색 밴드: Safe(90,200,120) → Warning(235,195,70) → Danger(235,80,70) 전부 관측
+- [x] 리스폰 후 HUD 유지 (하위 4개 그대로, 힌트 정상)
+- [x] 한글 문자열 무결성 (Studio 소스 원문 대조)
+- [ ] 실제 화면 렌더링 확인 — NOT TESTED (이 환경은 뷰포트 렌더링이 없음).
+      레이아웃·폰트·가독성은 실기기에서 눈으로 확인 필요.
 
 ## 환경 제약 (테스트 시 주의)
 
