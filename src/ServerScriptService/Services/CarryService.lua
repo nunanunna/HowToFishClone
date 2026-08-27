@@ -245,6 +245,18 @@ local function stepCarries()
 	end
 end
 
+-- InventoryService 연동 -------------------------------------------------------
+
+function CarryService.GetCarriedFishId(player: Player): string?
+	local carry = carries[player]
+	return carry and carry.fishId or nil
+end
+
+-- 가방에 넣기 직전에 제약을 걷어낸다. 파트를 파괴하기 전에 호출해야 잔여 제약이 남지 않는다.
+function CarryService.ForceRelease(player: Player)
+	releaseCarry(player, false)
+end
+
 function CarryService:Init()
 	local folder = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Interaction")
 	remotes = {

@@ -303,3 +303,39 @@ Known Issues:
 
 Next:
 - Phase 8 — Inventory (물고기 4칸, 서버 고유 ID, 월드↔인벤토리 단일 소유 보장)
+
+## 2026-08-27 — Phase 8: Inventory
+
+스펙이 명시적으로 금지하는 것은 "같은 보상 물고기가 월드와 인벤토리에 동시에 존재하는 것"이다.
+그래서 InventoryService는 물고기를 직접 만들거나 지우지 않고, FishService의 두 함수만 통해 소유권을 옮긴다.
+
+Implemented:
+- Inventory 리모트 3종 추가: StoreRequest / DropFromInventory / InventoryChanged
+- FishService.ConsumeForInventory — Defeated 상태이고 남이 들고 있지 않을 때만 회수.
+  fishes 테이블에서 먼저 지운 뒤 파트를 파괴해, 같은 프레임의 중복 요청이 같은 물고기를 두 번 가져갈 수 없다
+- FishService.SpawnFromRecord — 같은 FishId로 월드에 되돌린다. 이미 월드에 그 Id가 있으면 거부(복제 방지)
+- InventoryService — 4칸, 저장은 들고 있는 물고기 우선 → 없으면 12스터드 내 제압된 물고기.
+  꺼낼 때는 슬롯을 먼저 비우고 스폰이 실패하면 되돌린다(물고기를 잃지 않게)
+- CarryService.GetCarriedFishId / ForceRelease — 파트 파괴 전에 제약을 걷어내기 위한 연동
+- 입력 F(Store), InventoryController, HUD 좌하단 가방 한 줄 표시
+
+Verified (Play 모드, 2026-08-27):
+- 전체 경로: 낚시 → 착지 → Paddle 제압 → 접근 → F 저장 (슬롯 1/4, 월드 8→7, 해당 Id 월드 0개)
+- 꺼내기: 같은 FishId로 정확히 1개 복귀
+- 악용: 중복 저장 10회 증가 없음, 잘못된 인덱스 꺼내기 8회 복제 없음
+- 저장 범위: 거리 20.8 거부 → 5.4 접근 후 성공 (넉백으로 날아간 물고기를 주우러 가는 것은 의도된 흐름)
+- 사망·리스폰 후 가방 유지
+- 회귀: Phase 0~7 PASS, 런타임 에러 0
+
+테스트 하네스에서 배운 것:
+- exec VM에서 `require(ServerScriptService.Services.X)`로 서버 상태를 조회하면 안 된다.
+  별도 require 캐시라 빈 인스턴스를 받아 "가방 0"으로 오진했다. 복제되는 것(어트리뷰트/Workspace/HUD)으로 확인할 것.
+
+Known Issues:
+- 가방 4칸 초과 거부 미검증 (물고기 4마리 포획 시간 문제). Phase 9에서 함께 검증
+- 저장된 물고기의 크기·트릭 배수 등 가치 계산에 필요한 값은 아직 기록하지 않는다.
+  FishRecord에 자리를 남겨 뒀고 Phase 9 판매에서 채운다
+- 두 플레이어 동시 저장 경합 미검증 (멀티클라이언트 불가) — Phase 13
+
+Next:
+- Phase 9 — Sell/Economy (Sell Station, 원자적 판매, Shells 통화, 트릭 배수 자리)
