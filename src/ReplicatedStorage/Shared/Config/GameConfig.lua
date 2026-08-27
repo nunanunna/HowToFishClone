@@ -7,6 +7,12 @@ local GameConfig = {
 
 	MaxPlayers = 8,
 
+	Camera = {
+		FOV = 80,
+		SprintFOV = 86,
+		MouseSensitivityRadPerPixel = 0.0045,
+	},
+
 	Debug = {
 		Enabled = true,
 		LogLevel = "Debug", -- "Debug" | "Info" | "Warn" | "Error"
