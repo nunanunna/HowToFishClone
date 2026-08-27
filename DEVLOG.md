@@ -36,3 +36,34 @@ Known Issues:
 
 Next:
 - Phase 1 — CameraController(LockFirstPerson, FOV 80) + InputController 골격
+
+## 2026-08-27 — Phase 1: Movement + First Person + Input
+
+환경 조사에서 발견된 제약 (이후 모든 Phase에 적용):
+- 이 Studio/MCP 세션은 뷰포트가 렌더링되지 않음 → RenderStepped 0회/초 (Heartbeat는 60회/초 정상)
+- 기본 PlayerModule(카메라/컨트롤 스크립트)이 PlayerScripts에 주입되지 않음 → Player.CameraMode, 줌 속성 전부 무시됨, WASD 기본 이동도 없음
+- user_mouse_input 타임아웃, user_keyboard_input 미전달 (엔진에는 도달 안 함) → 합성 입력 불가
+- Humanoid:Move()는 정상 작동 (물리 파이프라인은 건재)
+
+Implemented:
+- CameraController — 자체 1인칭 카메라 (Scriptable, Heartbeat 구동, 눈높이 1.5, pitch ±80도 클램프, FOV 80, 캐릭터 로컬 숨김, AutoRotate 해제 후 yaw 소유)
+- MovementController — InputController.GetMoveVector() → 카메라 yaw 기준 Humanoid:Move, Jump 액션 → Humanoid.Jump
+- InputController 확장 — 액션(Primary/Secondary/Interact/Jump) + 이동 벡터(WASD) + LookDelta 시그널로 모든 입력 일원화
+- DebugInputBridge — Debug.Enabled일 때 PlayerScripts에 BindableEvent 생성, exec VM에서 추상 입력 주입 가능 (실입력과 동일한 dispatch 경로 → 입력 계층 자체가 테스트됨)
+- Shared/Utils/Signal — 경량 시그널
+- GameConfig.Camera — FOV 80 / SprintFOV 86 / MouseSensitivityRadPerPixel 0.0045
+
+Verified (Play 모드, DebugInputBridge 사용, 2026-08-27):
+- 1인칭: 카메라 눈 위치 오차 0.000, FOV 80, Scriptable 유지
+- 시점: +349px 델타 → 정확히 90.0도 회전, 몸통 정렬도 1.000
+- 이동: 전진 1초 12.6스터드, 카메라 전방 정렬도 1.000 (회전 후에도 1.000)
+- 점프: 7.3스터드 상승
+- 액션 로그: Interact/Jump Began·Ended 정상
+- 회귀: Phase 0 전 항목 PASS (Remotes 6개, 부트 에러 0)
+
+Known Issues:
+- 실물 장치 입력은 이 환경에서 검증 불가 (NOT TESTED) — 실기기 확인 필요. 코드 경로는 브리지와 동일 dispatch라 위험도 낮음.
+- 카메라가 Heartbeat 구동이라 렌더링 환경에서 1프레임 지연 가능 — Phase 15에서 PreRender 전환 검토.
+
+Next:
+- Phase 2 — 캐스팅 (RodDefinitions, FishingService 상태머신, Bobber 물리, 서버 검증)
