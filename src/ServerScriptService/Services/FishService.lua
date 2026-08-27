@@ -8,6 +8,7 @@ local HttpService = game:GetService("HttpService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Log = require(Shared.Utils.Log)
+local Signal = require(Shared.Utils.Signal)
 local FishDefinitions = require(Shared.Definitions.FishDefinitions)
 
 local FishingService = require(script.Parent.FishingService)
@@ -96,6 +97,11 @@ type Fish = {
 }
 
 local FishService = {}
+
+-- 게임플레이 이벤트. QuestService처럼 "무슨 일이 일어났는지"만 필요한 쪽이 구독한다.
+-- 이렇게 해 두면 퀘스트 종류가 늘어도 이 서비스를 수정할 일이 없다 (스펙 §33).
+FishService.FishCaught = Signal.new() -- (player, speciesId)
+FishService.FishDefeated = Signal.new() -- (player, speciesId)
 
 local fishes: { [string]: Fish } = {}
 local bitePlans: { [BasePart]: { player: Player, at: number, fishId: string } } = {}
@@ -413,6 +419,7 @@ local function landFish(fish: Fish, player: Player)
 	setFishState(fish, "Landed")
 	beginFlopping(fish, os.clock())
 	FishingService.NotifyLanded(player, fish.id)
+	FishService.FishCaught:Fire(player, fish.speciesId)
 	Log.info(TAG, def.DisplayName .. " 착지")
 end
 
@@ -809,7 +816,7 @@ end
 
 -- 데미지는 서버가 정의에서 읽은 값만 쓴다. 클라이언트가 보낸 수치는 어디에도 들어오지 않는다.
 -- 반환: 명중 여부, 제압 여부
-function FishService.ApplyDamage(fishId: string, damage: number, knockback: Vector3): (boolean, boolean)
+function FishService.ApplyDamage(fishId: string, damage: number, knockback: Vector3, attacker: Player?): (boolean, boolean)
 	local fish = fishes[fishId]
 	if not fish or not ATTACKABLE_STATES[fish.state] then
 		return false, false
@@ -830,6 +837,9 @@ function FishService.ApplyDamage(fishId: string, damage: number, knockback: Vect
 		local base = FishDefinitions[fish.speciesId].Appearance.Color
 		part.Color = Color3.new(base.R * 0.45, base.G * 0.45, base.B * 0.45)
 		setFishState(fish, "Defeated")
+		if attacker then
+			FishService.FishDefeated:Fire(attacker, fish.speciesId)
+		end
 		Log.info(TAG, FishDefinitions[fish.speciesId].DisplayName .. " 제압됨")
 		return true, true
 	end

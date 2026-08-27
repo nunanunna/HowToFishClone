@@ -413,3 +413,44 @@ Known Issues:
 
 Next:
 - Phase 11 — Quests (스펙 §33의 QuestDefinition 기반 범용 엔진, 퀘스트 3개)
+
+## 2026-08-27 — Phase 11: Quests
+
+스펙 §33은 "퀘스트마다 커스텀 스크립트를 만들지 말 것"을 명시한다.
+그래서 다른 서비스가 QuestService를 호출하는 대신, QuestService가 그들의 이벤트를 구독하는 구조로 만들었다.
+FishService와 EconomyService는 퀘스트의 존재를 전혀 모른다.
+
+Implemented:
+- QuestDefinitions — { Id, Order, DisplayName, Objective, Type, Target, Amount, Reward }.
+  새 퀘스트는 여기 한 줄, 새 조건 종류는 QuestService에 구독 한 줄이면 된다
+- 게임플레이 이벤트(Signal) 노출:
+  FishService.FishCaught / FishService.FishDefeated / EconomyService.FishSold
+- FishService.ApplyDamage에 attacker 인자 추가 — 누가 제압했는지 알아야 퀘스트에 반영된다
+- EconomyService.AddCash — 판매 외의 경로로 통화를 지급하는 유일한 API (퀘스트 보상)
+- QuestService — 진행도 누적, 완료 시 보상. **완료 플래그를 보상보다 먼저 세워** 중복 지급을 구조적으로 막는다.
+  전부 완료되면 AllCompleted 시그널을 낸다 (Phase 12 보스 해금이 구독할 자리)
+- Quest 리모트 2종(QuestChanged / QuestCompleted), QuestController, HUD 목표 한 줄 + 완료 토스트
+
+MVP 퀘스트 3개: FirstCatch(낚기 1, 20 Shells) → Bruiser(제압 3, 30) → Fishmonger(판매 5, 40)
+
+Verified (Play 모드, 2026-08-27):
+- 3개 순차 완료: 목표가 자동으로 다음 퀘스트로 전환, 보상 20 → 50 → 130 Shells 누적
+- 진행도 정확: Bruiser 1/3 → 2/3 → 완료, Fishmonger 3/5 → 완료
+- FirstCatch는 제압하지 않아도 "낚아 올린" 시점에 완료 (Catch와 Defeat가 별개 이벤트임을 확인)
+- **중복 보상 방지**: 전부 완료 후 추가 사이클 — 판매액 15만 증가, 보상 재지급 없음
+- 완료 토스트 표시 후 자동 소멸
+- 회귀: Phase 0~10 PASS, 런타임 에러 0
+
+Fixed during verification:
+- Studio에 반영된 한글이 "퀘스트"가 아니라 "퀵스트"로 들어가 있었다.
+  MCP 깨짐이 아니라 내가 이스케이프를 U+D035(퀵)로 잘못 쓴 것이었다 (퀘는 U+D018).
+  이후로는 한글 이스케이프를 쓸 때 코드포인트를 확인하거나 script_read로 원문을 대조할 것.
+
+Known Issues:
+- 퀘스트 진행도가 저장되지 않는다 (서버 재시작 시 초기화) — Phase 14
+- 스펙 §33의 나머지 조건(Discover / Deliver / Explore / Trick / Boss)은 해당 시스템이 없어 미구현.
+  추가는 QuestService에 구독 한 줄이면 되도록 설계해 뒀다
+- 퀘스트 목록 UI 없음 (현재 목표 한 줄만). 퀘스트가 늘면 필요하다
+
+Next:
+- Phase 12 — Boss (Shellback: 돌진 → 지형 충돌 → 기절 → 공격 기회, 스펙 §34)
