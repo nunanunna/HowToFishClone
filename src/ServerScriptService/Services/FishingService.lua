@@ -13,6 +13,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Log = require(Shared.Utils.Log)
 local RodDefinitions = require(Shared.Definitions.RodDefinitions)
 
+local LoadoutService = require(script.Parent.LoadoutService)
+
 local TAG = "FishingService"
 
 local BOBBER_TIMEOUT_SECONDS = 30 -- 입질 대기 최댓값(LongEel 11초)보다 넉넉해야 한다
@@ -125,6 +127,12 @@ end
 
 local function onChargeStart(player: Player)
 	local session = getSession(player)
+	-- 낚싯대를 들고 있어야 캐스트할 수 있다. 장착 상태의 진실은 LoadoutService에 있다.
+	local equipped = LoadoutService.GetEquippedDefinition(player)
+	if not equipped or equipped.Kind ~= "Rod" or not RodDefinitions[equipped.Id] then
+		return
+	end
+	session.rodId = equipped.Id
 	local rod = RodDefinitions[session.rodId]
 	if not rod then
 		return
@@ -240,6 +248,12 @@ local function stepSessions()
 			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 			if humanoid == nil or humanoid.Health <= 0 then
 				resetToIdle(player, session, "PlayerDown")
+				continue
+			end
+			-- 낚시 도중 낚싯대를 내리면 진행 중인 낚시는 포기된다
+			local equipped = LoadoutService.GetEquippedDefinition(player)
+			if not equipped or equipped.Kind ~= "Rod" then
+				resetToIdle(player, session, "Unequipped")
 				continue
 			end
 

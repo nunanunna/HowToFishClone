@@ -11,6 +11,7 @@ local Signal = require(Shared.Utils.Signal)
 
 local InputController = require(script.Parent.InputController)
 local InteractionController = require(script.Parent.InteractionController)
+local LoadoutController = require(script.Parent.LoadoutController)
 
 local TAG = "FishingController"
 
@@ -51,6 +52,10 @@ function FishingController:Start()
 	primary.Began:Connect(function()
 		-- 물고기를 들고 있으면 좌클릭은 던지기다. InteractionController가 가져간다.
 		if InteractionController.IsCarrying() then
+			return
+		end
+		-- 낚싯대를 들고 있지 않으면 좌클릭은 공격이다. CombatController가 가져간다.
+		if not LoadoutController.IsKind("Rod") then
 			return
 		end
 		held = true

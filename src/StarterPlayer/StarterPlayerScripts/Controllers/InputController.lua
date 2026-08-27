@@ -19,6 +19,10 @@ local ACTION_BINDINGS: { [string]: { any } } = {
 	SecondaryAction = { Enum.UserInputType.MouseButton2, Enum.KeyCode.ButtonL2 },
 	Interact = { Enum.KeyCode.E, Enum.KeyCode.ButtonX },
 	Jump = { Enum.KeyCode.Space, Enum.KeyCode.ButtonA },
+	Slot1 = { Enum.KeyCode.One },
+	Slot2 = { Enum.KeyCode.Two },
+	Slot3 = { Enum.KeyCode.Three },
+	Slot4 = { Enum.KeyCode.Four },
 }
 
 local MOVE_KEYS: { [Enum.KeyCode]: Vector3 } = {
