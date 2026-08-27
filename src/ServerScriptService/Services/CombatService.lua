@@ -9,7 +9,6 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Log = require(Shared.Utils.Log)
 local ToolDefinitions = require(Shared.Definitions.ToolDefinitions)
 
-local FishService = require(script.Parent.FishService)
 local LoadoutService = require(script.Parent.LoadoutService)
 
 local TAG = "CombatService"
@@ -23,7 +22,24 @@ local ORIGIN_HEIGHT_TOLERANCE = 6
 -- (잡기에서 겪은 것과 같은 문제)
 local MELEE_NEAR_FRACTION = 0.7
 
+-- 공격 대상 제공자. 물고기든 보스든 "때릴 수 있는 것"을 여기에 등록한다.
+-- CombatService는 무엇이 등록되는지 모르고, 등록하는 쪽은 서로를 모른다.
+-- 이렇게 해야 새 대상이 생겨도 이 서비스를 수정하지 않는다 (순환 require도 피한다).
+export type Damageable = {
+	GetFolder: () -> Instance?,
+	-- 그 파트가 지금 공격 가능하면 식별자를 반환한다. 아니면 nil.
+	Resolve: (part: BasePart) -> string?,
+	-- 반환: 명중 여부, 처치 여부
+	ApplyDamage: (id: string, damage: number, knockback: Vector3, attacker: Player) -> (boolean, boolean),
+}
+
 local CombatService = {}
+
+local damageables: { Damageable } = {}
+
+function CombatService.RegisterDamageable(provider: Damageable)
+	table.insert(damageables, provider)
+end
 
 local lastAttackAt: { [Player]: number } = {}
 local remotes: { RequestAttack: RemoteEvent, AttackResult: RemoteEvent }
@@ -41,56 +57,64 @@ local function getAliveCharacter(player: Player): (Model?, BasePart?)
 	return character, hrp
 end
 
--- 근접: 원뿔 안에서 가장 가까운 공격 가능 물고기
-local function findMeleeTarget(origin: Vector3, direction: Vector3, def): (BasePart?)
-	local fishFolder = workspace:FindFirstChild("Fish")
-	if not fishFolder then
-		return nil
-	end
-	local best: BasePart? = nil
+-- 파트 표면까지의 거리. 중심까지 재면 큰 대상(보스 반지름 6.5)은
+-- 표면에 붙어 서도 근접 무기 사거리(9)를 넘어 영원히 맞지 않는다.
+local function surfaceDistance(part: BasePart, origin: Vector3): number
+	local localPoint = part.CFrame:PointToObjectSpace(origin)
+	local half = part.Size / 2
+	local clamped = Vector3.new(
+		math.clamp(localPoint.X, -half.X, half.X),
+		math.clamp(localPoint.Y, -half.Y, half.Y),
+		math.clamp(localPoint.Z, -half.Z, half.Z))
+	return (part.CFrame:PointToWorldSpace(clamped) - origin).Magnitude
+end
+
+-- 등록된 모든 제공자를 순회하며 조건에 맞는 후보를 찾는다.
+-- 사거리는 표면 기준, 조준 각도는 중심 방향 기준으로 판단한다.
+local function findTarget(origin: Vector3, maxRange: number, accept): (BasePart?, Damageable?, string?)
+	local bestPart: BasePart? = nil
+	local bestProvider: Damageable? = nil
+	local bestId: string? = nil
 	local bestDistance = math.huge
-	for _, part in ipairs(fishFolder:GetChildren()) do
-		if part:IsA("BasePart") then
-			local delta = part.Position - origin
-			local distance = delta.Magnitude
-			if distance > 0.01 and distance <= def.Combat.Range and distance < bestDistance then
-				local aimed = math.acos(math.clamp(delta.Unit:Dot(direction), -1, 1)) <= def.Combat.ConeAngle
-				if aimed or distance <= def.Combat.Range * MELEE_NEAR_FRACTION then
-					local fishId = FishService.FindAttackable(part)
-					if fishId then
-						best, bestDistance = part, distance
+
+	for _, provider in ipairs(damageables) do
+		local folder = provider.GetFolder()
+		if folder then
+			for _, part in ipairs(folder:GetChildren()) do
+				if part:IsA("BasePart") then
+					local delta = part.Position - origin
+					local distance = surfaceDistance(part, origin)
+					if delta.Magnitude > 0.01 and distance <= maxRange and distance < bestDistance then
+						if accept(delta, distance) then
+							local id = provider.Resolve(part)
+							if id then
+								bestPart, bestProvider, bestId, bestDistance = part, provider, id, distance
+							end
+						end
 					end
 				end
 			end
 		end
 	end
-	return best
+	return bestPart, bestProvider, bestId
+end
+
+-- 근접: 원뿔 안, 또는 사거리의 일정 비율 안이면 조준 무관
+local function findMeleeTarget(origin: Vector3, direction: Vector3, def)
+	return findTarget(origin, def.Combat.Range, function(delta: Vector3, distance: number)
+		local aimed = math.acos(math.clamp(delta.Unit:Dot(direction), -1, 1)) <= def.Combat.ConeAngle
+		return aimed or distance <= def.Combat.Range * MELEE_NEAR_FRACTION
+	end)
 end
 
 -- 원거리: 좁은 원뿔 안에서 가장 가까운 물고기를 고르고, 벽에 막히지 않았는지 따로 확인한다.
 -- 순수 레이캐스트로 하면 퍼덕이는 작은 물고기를 사실상 맞힐 수 없다.
-local function findRangedTarget(character: Model, origin: Vector3, direction: Vector3, def): (BasePart?)
-	local fishFolder = workspace:FindFirstChild("Fish")
-	if not fishFolder then
-		return nil
-	end
-	local best: BasePart? = nil
-	local bestDistance = math.huge
-	for _, part in ipairs(fishFolder:GetChildren()) do
-		if part:IsA("BasePart") then
-			local delta = part.Position - origin
-			local distance = delta.Magnitude
-			if distance > 0.01 and distance <= def.Combat.Range and distance < bestDistance then
-				if math.acos(math.clamp(delta.Unit:Dot(direction), -1, 1)) <= def.Combat.ConeAngle then
-					if FishService.FindAttackable(part) then
-						best, bestDistance = part, distance
-					end
-				end
-			end
-		end
-	end
+local function findRangedTarget(character: Model, origin: Vector3, direction: Vector3, def)
+	local best, provider, id = findTarget(origin, def.Combat.Range, function(delta: Vector3)
+		return math.acos(math.clamp(delta.Unit:Dot(direction), -1, 1)) <= def.Combat.ConeAngle
+	end)
 	if not best then
-		return nil
+		return nil, nil, nil
 	end
 
 	-- 벽 뒤의 물고기는 맞출 수 없다 (수역은 투과 대상이라 제외)
@@ -104,9 +128,9 @@ local function findRangedTarget(character: Model, origin: Vector3, direction: Ve
 	params.FilterDescendantsInstances = filter
 	local blocker = workspace:Raycast(origin, best.Position - origin, params)
 	if blocker and (blocker.Position - best.Position).Magnitude > 2 then
-		return nil
+		return nil, nil, nil
 	end
-	return best
+	return best, provider, id
 end
 
 local function onRequestAttack(player: Player, origin: any, direction: any)
@@ -151,26 +175,20 @@ local function onRequestAttack(player: Player, origin: any, direction: any)
 
 	lastAttackAt[player] = now
 
-	local targetPart
+	local targetPart, provider, targetId
 	if def.Kind == "Ranged" then
-		targetPart = findRangedTarget(character, origin, dir, def)
+		targetPart, provider, targetId = findRangedTarget(character, origin, dir, def)
 	else
-		targetPart = findMeleeTarget(origin, dir, def)
+		targetPart, provider, targetId = findMeleeTarget(origin, dir, def)
 	end
 
-	if not targetPart then
-		remotes.AttackResult:FireClient(player, false, nil)
-		return
-	end
-
-	local fishId = FishService.FindAttackable(targetPart)
-	if not fishId then
+	if not targetPart or not provider or not targetId then
 		remotes.AttackResult:FireClient(player, false, nil)
 		return
 	end
 
 	local knockback = (dir + Vector3.yAxis * def.Combat.KnockUp).Unit * def.Combat.Knockback
-	local hit, defeated = FishService.ApplyDamage(fishId, def.Combat.Damage, knockback, player)
+	local hit, defeated = provider.ApplyDamage(targetId, def.Combat.Damage, knockback, player)
 	remotes.AttackResult:FireClient(player, hit, hit and targetPart.Position or nil)
 	if defeated then
 		Log.debug(TAG, ("%s가 %s로 제압"):format(player.Name, def.DisplayName))
