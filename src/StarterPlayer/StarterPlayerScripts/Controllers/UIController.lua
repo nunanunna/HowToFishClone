@@ -13,6 +13,7 @@ local GameConfig = require(Shared.Config.GameConfig)
 
 local FishingController = require(script.Parent.FishingController)
 local InteractionController = require(script.Parent.InteractionController)
+local LoadoutController = require(script.Parent.LoadoutController)
 
 local BAND_COLORS: { [string]: Color3 } = {
 	Safe = Color3.fromRGB(90, 200, 120),
@@ -32,6 +33,8 @@ local HINTS: { [string]: string } = {
 
 -- 물고기를 들고 있는 동안은 낚시 힌트를 덮는다 (그때 좌클릭은 던지기다)
 local CARRY_HINT = "E 놓기 · 클릭 유지로 던지기"
+-- 낚싯대가 아닌 도구를 들었을 때. 낚시 힌트를 그대로 두면 거짓말이 된다.
+local COMBAT_HINT = "클릭으로 공격 · 1번 낚싯대"
 
 local UIController = {}
 
@@ -132,8 +135,28 @@ local function build(parent: Instance)
 	fillCorner.CornerRadius = UDim.new(0, 6)
 	fillCorner.Parent = fill
 
+	-- 보유 아이템 (스펙 §39의 Held Item). 우하단에 조용히.
+	local heldItem = Instance.new("TextLabel")
+	heldItem.Name = "HeldItem"
+	heldItem.AnchorPoint = Vector2.new(1, 1)
+	heldItem.Position = UDim2.new(1, -20, 1, -18)
+	heldItem.Size = UDim2.fromOffset(240, 22)
+	heldItem.BackgroundTransparency = 1
+	heldItem.Font = Enum.Font.GothamMedium
+	heldItem.TextSize = 15
+	heldItem.TextXAlignment = Enum.TextXAlignment.Right
+	heldItem.TextColor3 = Color3.fromRGB(235, 235, 235)
+	heldItem.TextTransparency = 0.25
+	heldItem.Text = ""
+	heldItem.Parent = gui
+	local heldStroke = Instance.new("UIStroke")
+	heldStroke.Thickness = 2
+	heldStroke.Transparency = 0.5
+	heldStroke.Color = Color3.fromRGB(0, 0, 0)
+	heldStroke.Parent = heldItem
+
 	gui.Parent = parent
-	return gui, fill, tension, bite, biteScale, hint
+	return gui, fill, tension, bite, biteScale, hint, heldItem
 end
 
 function UIController:Start()
@@ -144,10 +167,16 @@ function UIController:Start()
 		existing:Destroy()
 	end
 
-	local _gui, fill, tensionBar, bite, biteScale, hint = build(playerGui)
+	local _gui, fill, tensionBar, bite, biteScale, hint, heldItem = build(playerGui)
 
 	local function applyState(state: string)
-		hint.Text = InteractionController.IsCarrying() and CARRY_HINT or (HINTS[state] or "")
+		if InteractionController.IsCarrying() then
+			hint.Text = CARRY_HINT
+		elseif not LoadoutController.IsKind("Rod") then
+			hint.Text = COMBAT_HINT
+		else
+			hint.Text = HINTS[state] or ""
+		end
 		tensionBar.Visible = (state == "Hooked")
 		local biting = (state == "Biting")
 		bite.Visible = biting
@@ -169,6 +198,15 @@ function UIController:Start()
 	InteractionController.CarryChanged:Connect(function()
 		applyState(FishingController.State)
 	end)
+
+	local function applyEquipped()
+		local def = LoadoutController.GetDefinition()
+		heldItem.Text = def and def.DisplayName or ""
+		-- 낚싯대가 아닐 때 낚시 힌트가 남아 있으면 거짓말이 된다
+		applyState(FishingController.State)
+	end
+	applyEquipped()
+	LoadoutController.EquippedChanged:Connect(applyEquipped)
 	FishingController.TensionChanged:Connect(function(value: number)
 		targetTension = value
 	end)

@@ -55,6 +55,8 @@ local CARRY_FLOP_SCALE = 0.55
 local THROWN_SETTLE_SPEED = 8
 local THROWN_MIN_AIRTIME = 0.35
 local THROWN_MAX_AIRTIME = 8
+-- 피격 시 잠깐 퍼덕임이 멈춘다. 때릴 때마다 잠시 뻗는 리듬이 생겨 제압하는 느낌이 난다.
+local STUN_DURATION = 0.8
 local KILL_PLANE_Y = -50
 
 type Fish = {
@@ -78,6 +80,8 @@ type Fish = {
 	nextFlopAt: number,
 	carrier: Player?, -- 들고 있는 플레이어 (한 물고기는 동시에 한 명만)
 	thrownAt: number?,
+	health: number,
+	stunUntil: number,
 }
 
 local FishService = {}
@@ -176,6 +180,8 @@ local function spawnFish(zone: BasePart)
 		surgeUntil = 0,
 		slackSeconds = 0,
 		nextFlopAt = 0,
+		health = def.Combat.Health,
+		stunUntil = 0,
 	}
 end
 
@@ -325,15 +331,26 @@ local function stepLanded(fish: Fish, now: number)
 		part:Destroy()
 		return
 	end
-	if now >= fish.nextFlopAt then
+	if now >= fish.nextFlopAt and now >= fish.stunUntil then
 		applyFlop(fish, now, 1)
 	end
 	clampVelocities(part) -- 서버 폭주/맵 관통 방지 (스펙 §20)
 end
 
+-- 제압된 물고기. 퍼덕이지 않고 물리에 맡겨 굴러가다 멈춘다.
+-- 인벤토리 회수는 Phase 8이 이어받는다.
+local function stepDefeated(fish: Fish, now: number)
+	local part = fish.part
+	if part.Position.Y < KILL_PLANE_Y then
+		part:Destroy()
+		return
+	end
+	clampVelocities(part)
+end
+
 -- 들려 있는 동안에도 퍼덕인다. 제약과 싸우면서 손 안에서 버둥거리는 것이 이 시스템의 목적이다.
 local function stepCarried(fish: Fish, now: number)
-	if now >= fish.nextFlopAt then
+	if now >= fish.nextFlopAt and now >= fish.stunUntil then
 		applyFlop(fish, now, CARRY_FLOP_SCALE)
 	end
 	clampVelocities(fish.part)
@@ -567,6 +584,8 @@ local function step(dt: number)
 			stepCarried(fish, now)
 		elseif fish.state == "Thrown" then
 			stepThrown(fish, now)
+		elseif fish.state == "Defeated" then
+			stepDefeated(fish, now)
 		end
 	end
 end
@@ -594,7 +613,8 @@ function FishService.TryGrab(player: Player, part: BasePart): (string?, string?)
 	if not fish then
 		return nil, "InvalidTarget"
 	end
-	if fish.state ~= "Landed" and fish.state ~= "Thrown" then
+	-- 살아서 퍼덕이든 제압되었든 집을 수 있다 (스펙의 Land → Grab → Defeat → Store 흐름)
+	if fish.state ~= "Landed" and fish.state ~= "Thrown" and fish.state ~= "Defeated" then
 		return nil, "NotGrabbable"
 	end
 	if fish.carrier ~= nil then
@@ -636,6 +656,53 @@ end
 function FishService.GetDisplayName(fishId: string): string?
 	local fish = fishes[fishId]
 	return fish and FishDefinitions[fish.speciesId].DisplayName or nil
+end
+
+-- CombatService 연동 API ------------------------------------------------------
+
+-- 때릴 수 있는 대상인지. 물속 물고기와 남이 들고 있는 물고기는 제외한다.
+local ATTACKABLE_STATES: { [string]: boolean } = {
+	Landed = true,
+	Thrown = true,
+}
+
+function FishService.FindAttackable(part: BasePart): (string?, Vector3?)
+	local fish = findFishByPart(part)
+	if not fish or not ATTACKABLE_STATES[fish.state] then
+		return nil, nil
+	end
+	return fish.id, fish.part.Position
+end
+
+-- 데미지는 서버가 정의에서 읽은 값만 쓴다. 클라이언트가 보낸 수치는 어디에도 들어오지 않는다.
+-- 반환: 명중 여부, 제압 여부
+function FishService.ApplyDamage(fishId: string, damage: number, knockback: Vector3): (boolean, boolean)
+	local fish = fishes[fishId]
+	if not fish or not ATTACKABLE_STATES[fish.state] then
+		return false, false
+	end
+	local part = fish.part
+	local now = os.clock()
+
+	fish.health -= damage
+	fish.stunUntil = now + STUN_DURATION
+	if knockback.Magnitude > 0.01 then
+		part:ApplyImpulse(knockback * part.AssemblyMass)
+	end
+
+	if fish.health <= 0 then
+		fish.health = 0
+		fish.thrownAt = nil
+		-- 제압된 물고기는 색을 어둡게 해 살아있는 개체와 구분한다 (플레이스홀더 시각)
+		local base = FishDefinitions[fish.speciesId].Appearance.Color
+		part.Color = Color3.new(base.R * 0.45, base.G * 0.45, base.B * 0.45)
+		setFishState(fish, "Defeated")
+		Log.info(TAG, FishDefinitions[fish.speciesId].DisplayName .. " 제압됨")
+		return true, true
+	end
+
+	Log.debug(TAG, ("%s 맞음 (남은 HP %.0f)"):format(FishDefinitions[fish.speciesId].DisplayName, fish.health))
+	return true, false
 end
 
 function FishService:Start()

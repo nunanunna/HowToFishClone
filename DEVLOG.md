@@ -260,3 +260,46 @@ Known Issues:
 
 Next:
 - Phase 7 — Combat (Paddle / Spring Glove / Harpoon, 서버 쿨다운·사거리·대상 검증)
+
+## 2026-08-27 — Phase 7: Loadout and Combat
+
+전투 전에 장착 시스템이 필요했다. "낚싯대를 들었는지"를 클라이언트만 알면 서버 권위가 깨지므로
+LoadoutService를 먼저 만들고(7a), 그 위에 전투를 올렸다(7b).
+
+Implemented (7a 장착):
+- ToolDefinitions — Basic Rod / Paddle / Spring Glove / Harpoon. Kind가 좌클릭의 의미를 결정한다
+- LoadoutService — 소유 목록과 장착 상태의 단일 진실. 미소유·미정의 도구 장착 거부.
+  Phase 10에서 상점이 소유 목록을 채우고, Phase 14에서 저장 대상이 된다
+- Inventory 리모트: Equip / EquipChanged
+- FishingService — 캐스트 전 낚싯대 장착 확인, 낚시 중 도구를 바꾸면 세션 포기(Unequipped)
+- LoadoutController(숫자키), UIController에 보유 아이템 표시(스펙 §39의 Held Item)
+
+Implemented (7b 전투):
+- Combat 리모트: RequestAttack(origin, direction) / AttackResult.
+  도구는 서버가 장착 상태에서 읽고 데미지는 정의에서만 읽는다 — 클라이언트 수치는 어디에도 들어오지 않는다
+- CombatService — 인자·장착·소유·쿨다운·origin 표류·사거리·대상 상태 검증 후 데미지·넉백 적용
+- FishService — Combat.Health, 피격 시 0.8초 스턴(퍼덕임 중지), HP 0에서 Defeated(색 45% 어둡게)
+- 넉백은 임펄스로. Spring Glove는 데미지 10에 넉백 115로 "날려 보내는 도구" 정체성을 가진다
+
+Fixed during verification (테스트가 잡은 문제 3건):
+1. 근접 공격이 발치의 물고기를 못 맞힘 — 잡기에서 겪은 것과 동일한 각도 문제.
+   근접 무기는 사거리의 70% 이내면 조준 무관하게 맞도록 (휘두르는 무기에 정밀 조준을 요구하는 것 자체가 틀렸다)
+2. Spring Glove 사거리 7이 실전에서 무용 — 퍼덕이며 도망가는 표적에 닿지 않는다. 8.5로 상향(Paddle 9보다는 짧게)
+3. Harpoon이 순수 레이캐스트라 움직이는 작은 물고기를 사실상 못 맞힘 —
+   좁은 원뿔(8도) 판정 + 별도 벽 차단 검사로 변경. 조준은 여전히 필요하되 픽셀 단위는 아니게
+- 부수: Studio 반영 시 한글 음절 깨짐 2건 교정("공공"→"공격, "피겵"→"맞음")
+
+Verified (Play 모드, 2026-08-27):
+- 장착 전환 4슬롯, 악용 4종 거부, 낚시 중 해제 시 세션 포기 후 복귀 정상
+- Paddle 1타 제압 + 넉백 5.1 / Spring Glove 넉백 31.8(6배) / Harpoon 31.7스터드 원거리 1타 제압
+- 악용 4종(스팸 20회, 잘못된 인자, 조작 origin, 낚싯대 장착 중 공격) 전부 차단
+- 회귀: Phase 0(리모트 6/7/5/2/2), 1(눈오차 0.000), 3~6(물고기 상태·HUD) PASS, 런타임 에러 0
+
+Known Issues:
+- 벽 너머 공격 차단은 테스트 맵에 가림막이 없어 미검증 (코드는 있음)
+- 도구 시각 모델 없음 — 손에 아무것도 안 들린다 (아트 후순위)
+- 제압된 물고기는 월드에 계속 남는다. Phase 8 인벤토리가 회수를 맡는다
+- 트릭 시스템(스펙 §25, 던진 물고기로 다른 물고기 맞히기 등)은 미구현 — Phase 9 경제와 함께
+
+Next:
+- Phase 8 — Inventory (물고기 4칸, 서버 고유 ID, 월드↔인벤토리 단일 소유 보장)

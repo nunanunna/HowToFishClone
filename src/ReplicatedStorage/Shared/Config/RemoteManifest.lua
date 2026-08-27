@@ -21,8 +21,19 @@ local RemoteManifest: { [string]: { [string]: RemoteClassName } } = {
 		-- S→C: 라인 텐션 0~100
 		TensionChanged = "RemoteEvent",
 	},
-	Combat = {},
-	Inventory = {},
+	Combat = {
+		-- C→S: 공격 요청. 데미지는 절대 클라이언트가 보내지 않는다 (스펙 §24).
+		-- 인자: origin(Vector3), direction(Vector3). 도구는 서버가 장착 상태에서 읽는다.
+		RequestAttack = "RemoteEvent",
+		-- S→C: 공격 결과 (FX/피드백용). 인자: hit(boolean), 대상 위치 Vector3?
+		AttackResult = "RemoteEvent",
+	},
+	Inventory = {
+		-- C→S: 장착 요청 (인자: 도구 Id). 소유 여부는 서버가 검증
+		Equip = "RemoteEvent",
+		-- S→C: 현재 장착 통지 (인자: 도구 Id)
+		EquipChanged = "RemoteEvent",
+	},
 	Economy = {},
 	Quest = {},
 	Interaction = {
