@@ -12,6 +12,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared.Config.GameConfig)
 
 local FishingController = require(script.Parent.FishingController)
+local InteractionController = require(script.Parent.InteractionController)
 
 local BAND_COLORS: { [string]: Color3 } = {
 	Safe = Color3.fromRGB(90, 200, 120),
@@ -28,6 +29,9 @@ local HINTS: { [string]: string } = {
 	Biting = "지금 클릭!",
 	Hooked = "누르고 있으면 릴링 · 텐션 주의",
 }
+
+-- 물고기를 들고 있는 동안은 낚시 힌트를 덮는다 (그때 좌클릭은 던지기다)
+local CARRY_HINT = "E 놓기 · 클릭 유지로 던지기"
 
 local UIController = {}
 
@@ -143,7 +147,7 @@ function UIController:Start()
 	local _gui, fill, tensionBar, bite, biteScale, hint = build(playerGui)
 
 	local function applyState(state: string)
-		hint.Text = HINTS[state] or ""
+		hint.Text = InteractionController.IsCarrying() and CARRY_HINT or (HINTS[state] or "")
 		tensionBar.Visible = (state == "Hooked")
 		local biting = (state == "Biting")
 		bite.Visible = biting
@@ -162,6 +166,9 @@ function UIController:Start()
 
 	applyState(FishingController.State)
 	FishingController.StateChanged:Connect(applyState)
+	InteractionController.CarryChanged:Connect(function()
+		applyState(FishingController.State)
+	end)
 	FishingController.TensionChanged:Connect(function(value: number)
 		targetTension = value
 	end)

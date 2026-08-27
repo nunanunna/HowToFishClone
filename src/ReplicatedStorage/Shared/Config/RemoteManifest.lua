@@ -25,7 +25,17 @@ local RemoteManifest: { [string]: { [string]: RemoteClassName } } = {
 	Inventory = {},
 	Economy = {},
 	Quest = {},
-	Interaction = {},
+	Interaction = {
+		-- C→S: 잡기 요청 (인자: 대상 BasePart). 거리·시야·상태는 서버가 검증
+		GrabRequest = "RemoteEvent",
+		-- C→S: 놓기
+		DropRequest = "RemoteEvent",
+		-- C→S: 던지기 차지 시작 / 릴리스(인자: 조준 방향 Vector3)
+		ThrowCharge = "RemoteEvent",
+		ThrowRelease = "RemoteEvent",
+		-- S→C: 들고 있는 대상 통지 (인자: 표시명 또는 nil)
+		CarryChanged = "RemoteEvent",
+	},
 }
 
 return RemoteManifest

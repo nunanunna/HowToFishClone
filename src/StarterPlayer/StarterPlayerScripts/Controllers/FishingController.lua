@@ -10,6 +10,7 @@ local Log = require(Shared.Utils.Log)
 local Signal = require(Shared.Utils.Signal)
 
 local InputController = require(script.Parent.InputController)
+local InteractionController = require(script.Parent.InteractionController)
 
 local TAG = "FishingController"
 
@@ -48,6 +49,10 @@ function FishingController:Start()
 	local primary = InputController.GetAction("PrimaryAction")
 
 	primary.Began:Connect(function()
+		-- 물고기를 들고 있으면 좌클릭은 던지기다. InteractionController가 가져간다.
+		if InteractionController.IsCarrying() then
+			return
+		end
 		held = true
 		local state = FishingController.State
 		if state == "Hooked" then
@@ -64,6 +69,10 @@ function FishingController:Start()
 	end)
 
 	primary.Ended:Connect(function()
+		-- 누를 때 낚시가 가져가지 않았다면 뗄 때도 관여하지 않는다
+		if not held then
+			return
+		end
 		held = false
 		if pendingRelease == "Cast" then
 			local camera = workspace.CurrentCamera
