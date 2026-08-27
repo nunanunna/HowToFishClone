@@ -1,7 +1,19 @@
 # Core Regression
 
 상태 표기: `[x]` = 플레이테스트로 검증됨. 코드가 맞아 보인다는 이유로 체크하지 않는다.
-마지막 전체 실행: 2026-08-27 (Phase 8)
+마지막 전체 실행: 2026-08-27 (Phase 9)
+
+## 수용 테스트 — 스펙 §50 루트 (보스 이전 구간)
+
+2026-08-27 통과. 새 서버에서 무중단으로 완주:
+
+Spawn → Rod 장착 → Cast → Bite → Hook → Reel → Land → Flop → **Grab** → Defeat → Store → Sell → Cash 증가
+
+- [x] 전 구간 무중단 완주 (3회 반복, 마지막은 2마리 연속)
+- [x] 판매액 정확: Tiny Fin 8 Shells × 2마리 = 8 → 24 Shells
+- [ ] Heavy Rod 구매 — Phase 10
+- [ ] 퀘스트 진행 — Phase 11
+- [ ] 보스 해금·처치 — Phase 12
 
 ## Phase 0 — Architecture
 
@@ -140,6 +152,20 @@
       findFreeSlot 로직은 단순하나 Phase 9 판매에서 여러 마리를 다룰 때 함께 검증할 것.
 - [ ] 두 플레이어가 같은 물고기를 동시에 저장 — NOT TESTED (멀티클라이언트 불가).
       ConsumeForInventory가 fishes 테이블을 먼저 비우므로 원자적이지만 Phase 13에서 확인 필요.
+
+## Phase 9 — Sell and Economy
+
+- [x] WorldService: SellStation 생성, 기존 TestPond는 중복 생성 안 함 (멱등)
+- [x] 저장 → 판매대 접근 → R 판매 → 현금 8 Shells (Tiny Fin BaseValue 정확), 가방 비워짐
+- [x] 다중 슬롯: 2마리 저장 후 일괄 판매 → 8 → 24 Shells (8×2 정확), 가방 2/4 → 0/4
+- [x] HUD: 좌상단 Cash, 판매대 근접 시 힌트 "R 판매" (가방이 비면 사라짐)
+- [x] 거리 검증: 21스터드에서 판매 시도 거부, 9.5스터드에서 성공
+- [x] 악용 — 빈 가방 판매 리모트 15회 스팸: 현금 증가 없음
+- [x] 악용 — 잘못된 슬롯 인자(0, 99, -3, 1.7, 문자열) 5종: 현금 증가 없음
+- [x] 원자성: 슬롯을 먼저 비우고 현금을 지급하므로 중복 판매 불가 (TakeSlot 구조로 보장)
+- [ ] 가방 4칸 초과 거부 — NOT TESTED (물고기 4마리 포획 시간 문제).
+      findFreeSlot이 ConsumeForInventory보다 먼저 검사되므로 물고기 손실 위험은 없다. Phase 10에서 확인.
+- [ ] 두 플레이어 동시 판매 경합 — NOT TESTED (멀티클라이언트 불가) — Phase 13
 
 ## 환경 제약 (테스트 시 주의)
 

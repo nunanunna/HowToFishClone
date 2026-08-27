@@ -13,6 +13,7 @@ local GameConfig = require(Shared.Config.GameConfig)
 
 local FishingController = require(script.Parent.FishingController)
 local InteractionController = require(script.Parent.InteractionController)
+local EconomyController = require(script.Parent.EconomyController)
 local InventoryController = require(script.Parent.InventoryController)
 local LoadoutController = require(script.Parent.LoadoutController)
 
@@ -36,6 +37,8 @@ local HINTS: { [string]: string } = {
 local CARRY_HINT = "E 놓기 · 클릭 유지로 던지기"
 -- 낚싯대가 아닌 도구를 들었을 때. 낚시 힌트를 그대로 두면 거짓말이 된다.
 local COMBAT_HINT = "클릭으로 공격 · 1번 낚싯대"
+-- 판매대 근처에서는 다른 무엇보다 이걸 알려주는 게 유용하다
+local SELL_HINT = "R 판매"
 
 local UIController = {}
 
@@ -176,8 +179,26 @@ local function build(parent: Instance)
 	bagStroke.Color = Color3.fromRGB(0, 0, 0)
 	bagStroke.Parent = bag
 
+	-- 보유 통화 (좌상단). 스펙 §39의 기본 HUD 3요소 중 첫 번째.
+	local cash = Instance.new("TextLabel")
+	cash.Name = "Cash"
+	cash.AnchorPoint = Vector2.new(0, 0)
+	cash.Position = UDim2.new(0, 20, 0, 16)
+	cash.Size = UDim2.fromOffset(240, 26)
+	cash.BackgroundTransparency = 1
+	cash.Font = Enum.Font.FredokaOne
+	cash.TextSize = 22
+	cash.TextXAlignment = Enum.TextXAlignment.Left
+	cash.TextColor3 = Color3.fromRGB(250, 225, 130)
+	cash.Text = "0 Shells"
+	cash.Parent = gui
+	local cashStroke = Instance.new("UIStroke")
+	cashStroke.Thickness = 2.5
+	cashStroke.Color = Color3.fromRGB(30, 25, 5)
+	cashStroke.Parent = cash
+
 	gui.Parent = parent
-	return gui, fill, tension, bite, biteScale, hint, heldItem, bag
+	return gui, fill, tension, bite, biteScale, hint, heldItem, bag, cash
 end
 
 function UIController:Start()
@@ -188,10 +209,12 @@ function UIController:Start()
 		existing:Destroy()
 	end
 
-	local _gui, fill, tensionBar, bite, biteScale, hint, heldItem, bag = build(playerGui)
+	local _gui, fill, tensionBar, bite, biteScale, hint, heldItem, bag, cash = build(playerGui)
 
 	local function applyState(state: string)
-		if InteractionController.IsCarrying() then
+		if EconomyController.NearSellStation and InventoryController.Count() > 0 then
+			hint.Text = SELL_HINT
+		elseif InteractionController.IsCarrying() then
 			hint.Text = CARRY_HINT
 		elseif not LoadoutController.IsKind("Rod") then
 			hint.Text = COMBAT_HINT
@@ -244,7 +267,19 @@ function UIController:Start()
 		end
 	end
 	applyInventory()
-	InventoryController.Changed:Connect(applyInventory)
+	InventoryController.Changed:Connect(function()
+		applyInventory()
+		applyState(FishingController.State) -- 가방이 비면 판매 힌트도 사라져야 한다
+	end)
+
+	local function applyCash()
+		cash.Text = ("%d Shells"):format(EconomyController.Cash)
+	end
+	applyCash()
+	EconomyController.CashChanged:Connect(applyCash)
+	EconomyController.NearStationChanged:Connect(function()
+		applyState(FishingController.State)
+	end)
 	FishingController.TensionChanged:Connect(function(value: number)
 		targetTension = value
 	end)

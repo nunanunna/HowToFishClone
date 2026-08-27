@@ -1,0 +1,177 @@
+--!strict
+-- 통화(Shells)와 판매. 스펙 §32가 요구하는 순서를 그대로 지킨다:
+--   검증 → 가치 계산 → 아이템 제거 → 현금 지급 → 거래 기록
+-- 현금을 먼저 주고 아이템을 나중에 지우면 중간에 실패했을 때 복제가 된다.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Log = require(Shared.Utils.Log)
+local FishDefinitions = require(Shared.Definitions.FishDefinitions)
+
+local FishService = require(script.Parent.FishService)
+local InventoryService = require(script.Parent.InventoryService)
+
+local TAG = "EconomyService"
+
+local STARTING_CASH = 0
+local SELL_RANGE = 16
+local SELL_COOLDOWN = 0.25
+
+type Transaction = { speciesId: string, value: number }
+
+local EconomyService = {}
+
+local cash: { [Player]: number } = {}
+local lastSellAt: { [Player]: number } = {}
+local transactions: { [Player]: { Transaction } } = {}
+local remotes: { SellRequest: RemoteEvent, SellResult: RemoteEvent, CashChanged: RemoteEvent }
+
+local function getCash(player: Player): number
+	local amount = cash[player]
+	if amount == nil then
+		amount = STARTING_CASH
+		cash[player] = amount
+	end
+	return amount
+end
+
+local function publishCash(player: Player)
+	remotes.CashChanged:FireClient(player, getCash(player))
+end
+
+-- 가치 계산. 트릭 배수(스펙 §25~26)와 변종 배수가 붙을 자리를 여기 한 곳으로 모아 둔다.
+local function computeValue(record: FishService.FishRecord): number
+	local def = FishDefinitions[record.speciesId]
+	if not def then
+		return 0
+	end
+	local value = def.BaseValue
+	-- TODO(Phase 후반): 변종 배수, 트릭 배수(최대 5배 상한, 스펙 §26)
+	return math.max(1, math.floor(value))
+end
+
+local function findSellStation(): BasePart?
+	local folder = workspace:FindFirstChild("Interactables")
+	if not folder then
+		return nil
+	end
+	local station = folder:FindFirstChild("SellStation")
+	return (station and station:IsA("BasePart")) and station or nil
+end
+
+local function getAliveCharacter(player: Player): BasePart?
+	local character = player.Character
+	if not character then
+		return nil
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local hrp = character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not humanoid or not hrp or humanoid.Health <= 0 then
+		return nil
+	end
+	return hrp
+end
+
+-- 슬롯 하나를 판다. 반환: 거래 기록 또는 nil.
+-- 여기가 원자 구간이다. 아이템을 먼저 소비하고, 성공했을 때만 현금을 더한다.
+local function sellSlot(player: Player, index: number): Transaction?
+	local record = InventoryService.TakeSlot(player, index)
+	if not record then
+		return nil -- 이미 팔렸거나 빈 슬롯
+	end
+	local value = computeValue(record)
+	cash[player] = getCash(player) + value
+	local entry: Transaction = { speciesId = record.speciesId, value = value }
+	table.insert(transactions[player], entry)
+	return entry
+end
+
+local function onSellRequest(player: Player, slotIndex: any)
+	local now = os.clock()
+	if now - (lastSellAt[player] or -math.huge) < SELL_COOLDOWN then
+		return
+	end
+	lastSellAt[player] = now
+
+	local hrp = getAliveCharacter(player)
+	if not hrp then
+		return
+	end
+	local station = findSellStation()
+	if not station then
+		return
+	end
+	if (hrp.Position - station.Position).Magnitude > SELL_RANGE then
+		return -- 판매대에서 멀다
+	end
+
+	transactions[player] = transactions[player] or {}
+	local sold: { Transaction } = {}
+	local total = 0
+
+	if typeof(slotIndex) == "number" then
+		local index = math.floor(slotIndex)
+		if index >= 1 and index <= InventoryService.GetSlotCount() then
+			local entry = sellSlot(player, index)
+			if entry then
+				table.insert(sold, entry)
+				total += entry.value
+			end
+		end
+	else
+		-- 인자가 없거나 숫자가 아니면 전부 판매
+		for index = 1, InventoryService.GetSlotCount() do
+			local entry = sellSlot(player, index)
+			if entry then
+				table.insert(sold, entry)
+				total += entry.value
+			end
+		end
+	end
+
+	if #sold == 0 then
+		return
+	end
+
+	publishCash(player)
+	remotes.SellResult:FireClient(player, sold, total)
+	Log.info(TAG, ("%s 판매 %d마리 +%d Shells (보유 %d)"):format(player.Name, #sold, total, getCash(player)))
+end
+
+function EconomyService.GetCash(player: Player): number
+	return getCash(player)
+end
+
+function EconomyService.GetTransactions(player: Player): { Transaction }
+	return transactions[player] or {}
+end
+
+function EconomyService:Init()
+	local folder = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Economy")
+	remotes = {
+		SellRequest = folder:WaitForChild("SellRequest") :: RemoteEvent,
+		SellResult = folder:WaitForChild("SellResult") :: RemoteEvent,
+		CashChanged = folder:WaitForChild("CashChanged") :: RemoteEvent,
+	}
+end
+
+function EconomyService:Start()
+	remotes.SellRequest.OnServerEvent:Connect(onSellRequest)
+	Players.PlayerAdded:Connect(function(player)
+		transactions[player] = {}
+		publishCash(player)
+	end)
+	Players.PlayerRemoving:Connect(function(player)
+		cash[player] = nil
+		lastSellAt[player] = nil
+		transactions[player] = nil
+	end)
+	for _, player in ipairs(Players:GetPlayers()) do
+		transactions[player] = transactions[player] or {}
+		publishCash(player)
+	end
+end
+
+return EconomyService

@@ -40,7 +40,14 @@ local RemoteManifest: { [string]: { [string]: RemoteClassName } } = {
 		-- S→C: 가방 상태 통지 (인자: 슬롯 배열)
 		InventoryChanged = "RemoteEvent",
 	},
-	Economy = {},
+	Economy = {
+		-- C→S: 판매 요청 (인자: 슬롯 번호, 없으면 전부). 가치는 서버가 계산한다.
+		SellRequest = "RemoteEvent",
+		-- S→C: 판매 결과 (인자: 판매 항목 배열, 합계)
+		SellResult = "RemoteEvent",
+		-- S→C: 보유 통화 통지
+		CashChanged = "RemoteEvent",
+	},
 	Quest = {},
 	Interaction = {
 		-- C→S: 잡기 요청 (인자: 대상 BasePart). 거리·시야·상태는 서버가 검증

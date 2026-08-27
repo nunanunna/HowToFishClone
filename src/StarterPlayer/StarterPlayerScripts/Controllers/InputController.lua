@@ -20,6 +20,7 @@ local ACTION_BINDINGS: { [string]: { any } } = {
 	Interact = { Enum.KeyCode.E, Enum.KeyCode.ButtonX },
 	Jump = { Enum.KeyCode.Space, Enum.KeyCode.ButtonA },
 	Store = { Enum.KeyCode.F, Enum.KeyCode.ButtonY },
+	Sell = { Enum.KeyCode.R, Enum.KeyCode.ButtonB },
 	Slot1 = { Enum.KeyCode.One },
 	Slot2 = { Enum.KeyCode.Two },
 	Slot3 = { Enum.KeyCode.Three },
