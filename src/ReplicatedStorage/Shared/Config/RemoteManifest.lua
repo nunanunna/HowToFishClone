@@ -6,7 +6,14 @@
 export type RemoteClassName = "RemoteEvent" | "RemoteFunction"
 
 local RemoteManifest: { [string]: { [string]: RemoteClassName } } = {
-	Fishing = {},
+	Fishing = {
+		-- C→S: 차지 시작 요청 (파워는 서버가 홀드 시간으로 계측)
+		ChargeStart = "RemoteEvent",
+		-- C→S: 캐스트 릴리스 (인자: 조준 방향 Vector3)
+		CastRelease = "RemoteEvent",
+		-- S→C: 낚시 상태 전이 통지 (인자: 상태 문자열)
+		StateChanged = "RemoteEvent",
+	},
 	Combat = {},
 	Inventory = {},
 	Economy = {},
