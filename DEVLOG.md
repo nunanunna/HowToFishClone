@@ -221,3 +221,42 @@ Known Issues:
 
 Next:
 - Phase 6 — Grab/Throw (AlignPosition/AlignOrientation으로 들고 던지기)
+
+## 2026-08-27 — Phase 6: Grab and Throw
+
+Implemented:
+- Interaction 리모트 5종: GrabRequest / DropRequest / ThrowCharge / ThrowRelease (C→S), CarryChanged (S→C)
+- CarryService (신규) — 물리 제약과 입력 검증만 소유. 거리(12)·시야(레이캐스트)·대상 유형·쿨다운 검증,
+  AlignPosition + AlignOrientation으로 손 앞에 매달고(완전 Weld 금지, 스펙 §21),
+  던지기 파워는 서버가 홀드 시간으로 계측, 사망·퇴장·대상 소멸 시 자동 해제
+- FishService — Carried / Thrown 상태 추가. fish.carrier로 단일 소유를 강제해 한 물고기가
+  두 명에게 잡히는 것을 원천 차단(중복 보상 방지). TryGrab / ReleaseCarry / GetDisplayName API 제공
+- 들려 있는 동안에도 퍼덕임 임펄스를 계속 준다(CARRY_FLOP_SCALE 0.55) — 제약과 싸우면서
+  손 안에서 버둥거리는 느낌이 나온다. 측정값 0.5초에 1.26스터드 흔들림.
+- InteractionController (신규) — 대상 선택과 입력만. Carrying 상태를 노출해
+  FishingController가 운반 중에는 좌클릭을 양보한다(같은 버튼, 다른 의미)
+- UIController — 운반 중 힌트 전환
+
+Fixed during verification (테스트가 잡아낸 조작 문제 2건):
+1. 발치의 물고기를 못 집음. 눈높이 1.5에서 지면의 물고기를 보는 각도가 5스터드 거리에서도 41도라
+   40도 조준 원뿔을 벗어났다 → 원뿔 55도로 확대 + 7스터드 이내는 조준 무관하게 집히도록.
+   퍼덕이며 돌아다니는 작은 물체를 픽셀 단위로 조준하게 하는 것 자체가 잘못된 요구였다.
+2. 서버 시야 검증이 지면에 붙은 물고기를 가려진 것으로 판정. 비스듬히 보면 바닥이 먼저 맞기 때문 →
+   맞은 지점이 대상 2스터드 이내면 통과. 벽 뒤 물체는 여전히 걸러진다.
+
+Verified (Play 모드, 2026-08-27):
+- 전체 경로: 캐스트 → 입질 → 후킹 → 릴링 → 착지 → 접근 → E로 잡기 → 던지기(26.5스터드) → Landed 복귀
+- 던지기 파워 계측 정확 (풀차지 1.00 → 속도 95)
+- 악용 4종(잘못된 인자, 79스터드 원거리, 빈손 리모트 40회, 중복 잡기 20회) 전부 차단
+- 사망 시 제약·어태치먼트 누수 0
+- 회귀: Phase 0(리모트 6/7/5), 1(눈오차 0.000, 이동 8.2), 3·5(물고기 상태 정상), 4.5(HUD) PASS
+- 런타임 에러 0
+
+Known Issues:
+- 두 플레이어 동시 잡기 경합은 미검증 (멀티클라이언트 불가). 서버가 단일 carrier로 막고 있으나 Phase 13에서 확인 필요.
+- 운반 물체의 네트워크 소유권은 서버 유지. 실기기 지연 환경에서 손 안 물고기가 둔하게 느껴질 수 있다 →
+  실기기 체감 후 필요하면 소유권 이양 + 위치/속도 검증 추가 (스펙 §44).
+- 낚싯줄·낚싯대 시각 요소 여전히 없음 (아트 후순위)
+
+Next:
+- Phase 7 — Combat (Paddle / Spring Glove / Harpoon, 서버 쿨다운·사거리·대상 검증)

@@ -49,6 +49,12 @@ local FLOP_IMPULSE_SCALE = 2.2
 local FLOP_SPIN_FACTOR = 0.09
 local FLOP_FRICTION = 0.3 -- 낮아야 착지 후 미끄러진다
 local FLOP_ELASTICITY = 0.45 -- 바운스
+-- 들려 있을 때도 계속 퍼덕여야 한다. 제약(AlignPosition)과 싸우면서 손 안에서 버둥거리는 느낌이 나온다 (스펙 §21).
+local CARRY_FLOP_SCALE = 0.55
+-- 던져진 뒤 속도가 이만큼 떨어지면 착지로 본다
+local THROWN_SETTLE_SPEED = 8
+local THROWN_MIN_AIRTIME = 0.35
+local THROWN_MAX_AIRTIME = 8
 local KILL_PLANE_Y = -50
 
 type Fish = {
@@ -70,6 +76,8 @@ type Fish = {
 	surgeUntil: number,
 	slackSeconds: number, -- 릴을 놓고 있는 누적 시간
 	nextFlopAt: number,
+	carrier: Player?, -- 들고 있는 플레이어 (한 물고기는 동시에 한 명만)
+	thrownAt: number?,
 }
 
 local FishService = {}
@@ -169,6 +177,32 @@ local function spawnFish(zone: BasePart)
 		slackSeconds = 0,
 		nextFlopAt = 0,
 	}
+end
+
+-- 퍼덕임 임펄스 한 번. Landed/Carried가 같은 리듬을 공유한다.
+local function applyFlop(fish: Fish, now: number, scale: number)
+	local def = FishDefinitions[fish.speciesId]
+	local part = fish.part
+	fish.nextFlopAt = now + rng:NextNumber(def.Physics.FlopIntervalMin, def.Physics.FlopIntervalMax)
+	local mass = part.AssemblyMass
+	-- 위로 튀되 옆으로 삐뚤어지게 — 예측 가능한 점프가 아니라 퍼덕임이 되도록
+	local dir = Vector3.new(rng:NextNumber(-0.6, 0.6), 1, rng:NextNumber(-0.6, 0.6)).Unit
+	part:ApplyImpulse(dir * def.Physics.FlopPower * FLOP_IMPULSE_SCALE * scale * mass)
+	local axis = Vector3.new(rng:NextNumber(-1, 1), rng:NextNumber(-1, 1), rng:NextNumber(-1, 1))
+	if axis.Magnitude > 0.001 then
+		part:ApplyAngularImpulse(axis.Unit * def.Physics.FlopPower * mass * FLOP_SPIN_FACTOR * scale)
+	end
+end
+
+local function clampVelocities(part: BasePart)
+	local v = part.AssemblyLinearVelocity
+	if v.Magnitude > FLOP_MAX_LINEAR then
+		part.AssemblyLinearVelocity = v.Unit * FLOP_MAX_LINEAR
+	end
+	local av = part.AssemblyAngularVelocity
+	if av.Magnitude > FLOP_MAX_ANGULAR then
+		part.AssemblyAngularVelocity = av.Unit * FLOP_MAX_ANGULAR
+	end
 end
 
 local function stepSwimming(fish: Fish, dt: number, now: number)
@@ -291,28 +325,34 @@ local function stepLanded(fish: Fish, now: number)
 		part:Destroy()
 		return
 	end
-
-	local def = FishDefinitions[fish.speciesId]
 	if now >= fish.nextFlopAt then
-		fish.nextFlopAt = now + rng:NextNumber(def.Physics.FlopIntervalMin, def.Physics.FlopIntervalMax)
-		local mass = part.AssemblyMass
-		-- 위로 튀되 옆으로 삐뚤어지게 — 예측 가능한 점프가 아니라 퍼덕임이 되도록
-		local dir = Vector3.new(rng:NextNumber(-0.6, 0.6), 1, rng:NextNumber(-0.6, 0.6)).Unit
-		part:ApplyImpulse(dir * def.Physics.FlopPower * FLOP_IMPULSE_SCALE * mass)
-		local axis = Vector3.new(rng:NextNumber(-1, 1), rng:NextNumber(-1, 1), rng:NextNumber(-1, 1))
-		if axis.Magnitude > 0.001 then
-			part:ApplyAngularImpulse(axis.Unit * def.Physics.FlopPower * mass * FLOP_SPIN_FACTOR)
-		end
+		applyFlop(fish, now, 1)
 	end
+	clampVelocities(part) -- 서버 폭주/맵 관통 방지 (스펙 §20)
+end
 
-	-- 서버 폭주/맵 관통 방지 (스펙 §20)
-	local v = part.AssemblyLinearVelocity
-	if v.Magnitude > FLOP_MAX_LINEAR then
-		part.AssemblyLinearVelocity = v.Unit * FLOP_MAX_LINEAR
+-- 들려 있는 동안에도 퍼덕인다. 제약과 싸우면서 손 안에서 버둥거리는 것이 이 시스템의 목적이다.
+local function stepCarried(fish: Fish, now: number)
+	if now >= fish.nextFlopAt then
+		applyFlop(fish, now, CARRY_FLOP_SCALE)
 	end
-	local av = part.AssemblyAngularVelocity
-	if av.Magnitude > FLOP_MAX_ANGULAR then
-		part.AssemblyAngularVelocity = av.Unit * FLOP_MAX_ANGULAR
+	clampVelocities(fish.part)
+end
+
+local function stepThrown(fish: Fish, now: number)
+	local part = fish.part
+	if part.Position.Y < KILL_PLANE_Y then
+		part:Destroy()
+		return
+	end
+	clampVelocities(part)
+
+	local airtime = now - (fish.thrownAt or now)
+	local settled = part.AssemblyLinearVelocity.Magnitude < THROWN_SETTLE_SPEED
+	if (airtime > THROWN_MIN_AIRTIME and settled) or airtime > THROWN_MAX_AIRTIME then
+		fish.thrownAt = nil
+		fish.nextFlopAt = now
+		setFishState(fish, "Landed")
 	end
 end
 
@@ -523,8 +563,79 @@ local function step(dt: number)
 			stepHooked(fish, dt, now)
 		elseif fish.state == "Landed" then
 			stepLanded(fish, now)
+		elseif fish.state == "Carried" then
+			stepCarried(fish, now)
+		elseif fish.state == "Thrown" then
+			stepThrown(fish, now)
 		end
 	end
+end
+
+-- CarryService 연동 API -------------------------------------------------------
+-- 물고기 상태와 소유권은 여기가 단일 진실이다. CarryService는 제약/입력만 소유하고
+-- 상태 전이는 반드시 이 API를 통한다.
+
+local function findFishByPart(part: BasePart): Fish?
+	local id = part:GetAttribute("FishId")
+	if typeof(id) ~= "string" then
+		return nil
+	end
+	local fish = fishes[id]
+	if fish and fish.part == part then
+		return fish
+	end
+	return nil
+end
+
+-- 잡기 가능 여부를 판정하고 성공 시 Carried로 전이한다.
+-- 이미 누가 들고 있으면 실패한다 — 한 물고기가 두 명에게 잡히면 보상이 복제될 수 있다.
+function FishService.TryGrab(player: Player, part: BasePart): (string?, string?)
+	local fish = findFishByPart(part)
+	if not fish then
+		return nil, "InvalidTarget"
+	end
+	if fish.state ~= "Landed" and fish.state ~= "Thrown" then
+		return nil, "NotGrabbable"
+	end
+	if fish.carrier ~= nil then
+		return nil, "AlreadyCarried"
+	end
+	fish.carrier = player
+	fish.thrownAt = nil
+	fish.nextFlopAt = os.clock()
+	setFishState(fish, "Carried")
+	Log.debug(TAG, ("%s를 %s가 집어 들었다"):format(FishDefinitions[fish.speciesId].DisplayName, player.Name))
+	return fish.id, nil
+end
+
+-- 놓기/던지기 공통. thrown이면 Thrown 상태로, 아니면 바로 Landed로 되돌린다.
+function FishService.ReleaseCarry(fishId: string, thrown: boolean)
+	local fish = fishes[fishId]
+	if not fish or fish.state ~= "Carried" then
+		return
+	end
+	fish.carrier = nil
+	local now = os.clock()
+	if thrown then
+		fish.thrownAt = now
+		setFishState(fish, "Thrown")
+	else
+		fish.nextFlopAt = now
+		setFishState(fish, "Landed")
+	end
+end
+
+function FishService.GetCarriedPart(fishId: string): BasePart?
+	local fish = fishes[fishId]
+	if fish and fish.state == "Carried" then
+		return fish.part
+	end
+	return nil
+end
+
+function FishService.GetDisplayName(fishId: string): string?
+	local fish = fishes[fishId]
+	return fish and FishDefinitions[fish.speciesId].DisplayName or nil
 end
 
 function FishService:Start()
