@@ -16,6 +16,7 @@ local ShopDefinitions = require(Shared.Definitions.ShopDefinitions)
 local FishService = require(script.Parent.FishService)
 local InventoryService = require(script.Parent.InventoryService)
 local LoadoutService = require(script.Parent.LoadoutService)
+local PlayerDataService = require(script.Parent.PlayerDataService)
 
 local TAG = "EconomyService"
 
@@ -55,6 +56,7 @@ end
 
 local function publishCash(player: Player)
 	remotes.CashChanged:FireClient(player, getCash(player))
+	PlayerDataService.MarkDirty(player)
 end
 
 -- 가치 계산. 트릭 배수(스펙 §25~26)와 변종 배수가 붙을 자리를 여기 한 곳으로 모아 둔다.
@@ -242,6 +244,20 @@ function EconomyService:Init()
 end
 
 function EconomyService:Start()
+	-- 저장 항목 등록. EconomyService는 DataStore를 전혀 모른다.
+	PlayerDataService.RegisterSection("Cash", {
+		Default = function()
+			return STARTING_CASH
+		end,
+		Serialize = function(player: Player)
+			return getCash(player)
+		end,
+		Apply = function(player: Player, value: any)
+			cash[player] = typeof(value) == "number" and math.max(0, math.floor(value)) or STARTING_CASH
+			publishCash(player)
+		end,
+	})
+
 	remotes.SellRequest.OnServerEvent:Connect(onSellRequest)
 	remotes.PurchaseRequest.OnServerEvent:Connect(onPurchaseRequest)
 	Players.PlayerAdded:Connect(function(player)

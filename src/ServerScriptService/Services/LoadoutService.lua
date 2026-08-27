@@ -10,6 +10,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Log = require(Shared.Utils.Log)
 local ToolDefinitions = require(Shared.Definitions.ToolDefinitions)
 
+local PlayerDataService = require(script.Parent.PlayerDataService)
+
 local TAG = "LoadoutService"
 
 type Loadout = {
@@ -37,6 +39,7 @@ end
 
 -- 장착과 소유 목록을 함께 보낸다. 클라이언트가 상점에서 "이미 가진 것"을 걸러내는 데 쓴다.
 local function publishLoadout(player: Player)
+	PlayerDataService.MarkDirty(player)
 	local loadout = getLoadout(player)
 	local owned = {}
 	for toolId in pairs(loadout.owned) do
@@ -103,10 +106,48 @@ function LoadoutService:Init()
 end
 
 function LoadoutService:Start()
+	PlayerDataService.RegisterSection("Loadout", {
+		Default = function()
+			local owned = {}
+			for _, toolId in ipairs(ToolDefinitions.StartingTools) do
+				table.insert(owned, toolId)
+			end
+			return { Owned = owned, Equipped = ToolDefinitions.DefaultEquipped }
+		end,
+		Serialize = function(player: Player)
+			local loadout = getLoadout(player)
+			local owned = {}
+			for toolId in pairs(loadout.owned) do
+				table.insert(owned, toolId)
+			end
+			return { Owned = owned, Equipped = loadout.equipped }
+		end,
+		Apply = function(player: Player, value: any)
+			local loadout = getLoadout(player)
+			-- 시작 도구는 항상 보장한다. 저장 데이터가 비어 있어도 낚시를 못 하면 안 된다.
+			loadout.owned = {}
+			for _, toolId in ipairs(ToolDefinitions.StartingTools) do
+				loadout.owned[toolId] = true
+			end
+			if typeof(value) == "table" and typeof(value.Owned) == "table" then
+				for _, toolId in ipairs(value.Owned) do
+					if ToolDefinitions.Tools[toolId] then
+						loadout.owned[toolId] = true
+					end
+				end
+			end
+			local equipped = typeof(value) == "table" and value.Equipped or nil
+			if typeof(equipped) == "string" and loadout.owned[equipped] then
+				loadout.equipped = equipped
+			else
+				loadout.equipped = ToolDefinitions.DefaultEquipped
+			end
+			publishLoadout(player)
+		end,
+	})
+
 	remotes.Equip.OnServerEvent:Connect(onEquip)
-	Players.PlayerAdded:Connect(function(player)
-		publishLoadout(player)
-	end)
+	Players.PlayerAdded:Connect(publishLoadout)
 	Players.PlayerRemoving:Connect(function(player)
 		loadouts[player] = nil
 	end)

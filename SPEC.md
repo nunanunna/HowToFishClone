@@ -94,21 +94,21 @@ Defeated → Stored → Sold
 
 | Phase | 내용 | 상태 |
 |---|---|---|
-| 0 | 아키텍처 | 진행 중 |
-| 1 | 1인칭 이동 + 상호작용 | 대기 |
-| 2 | 캐스팅 | 대기 |
-| 3 | 물고기 AI | 대기 |
-| 4 | 후킹/릴링 | 대기 |
-| 5 | 착지 물고기 물리 | 대기 |
-| 6 | 잡기/던지기 | 대기 |
-| 7 | 전투 | 대기 |
-| 8 | 인벤토리 | 대기 |
-| 9 | 판매/경제 | 대기 |
-| 10 | 장비 강화 | 대기 |
-| 11 | 퀘스트 | 대기 |
-| 12 | 첫 보스 | 대기 |
-| 13 | 멀티플레이 하드닝 | 대기 |
-| 14 | 데이터 저장 | 대기 |
+| 0 | 아키텍처 | 완료·검증 |
+| 1 | 1인칭 이동 + 상호작용 | 완료·검증 |
+| 2 | 캐스팅 | 완료·검증 |
+| 3 | 물고기 AI | 완료·검증 |
+| 4 | 후킹/릴링 | 완료·검증 |
+| 5 | 착지 물고기 물리 | 완료·검증 |
+| 6 | 잡기/던지기 | 완료·검증 |
+| 7 | 전투 | 완료·검증 |
+| 8 | 인벤토리 | 완료·검증 |
+| 9 | 판매/경제 | 완료·검증 |
+| 10 | 장비 강화 | 완료·검증 |
+| 11 | 퀘스트 | 완료·검증 |
+| 12 | 첫 보스 | 완료·검증 |
+| 13 | 멀티플레이 하드닝 | 보류 — 이 환경에서 멀티클라이언트 불가 |
+| 14 | 데이터 저장 | 완료·검증 (실제 DataStore는 미발행으로 미검증) |
 | 15 | 폴리시/최적화 | 대기 |
 
 각 Phase: INSPECT → PLAN → IMPLEMENT(최소) → STATIC CHECK → PLAYTEST → VERIFY → FIX → RETEST → REGRESSION → DOCUMENT.
@@ -119,8 +119,22 @@ Defeated → Stored → Sold
 - LOD: 원거리=간이 이동 / 근거리=고충실도 / Hooked·Landed=완전 물리
 - 반복 생성 객체(물고기, projectile, FX)는 풀링 고려
 
-## 9. 저장 (Phase 14)
+## 9. 저장 (Phase 14 — 구현됨)
 
-- PlayerDataService만 DataStore 접근
-- 버전 스키마 + 마이그레이션, UpdateAsync, pcall+retry, autosave, BindToClose
-- 저장 필드: Version, Cash, Inventory, Equipment, Fishdex, Quests, Regions, Stats
+- **DataStore 직접 호출은 PlayerDataService에서만.** 다른 서비스는 섹션을 등록할 뿐이다:
+  `PlayerDataService.RegisterSection(name, { Default, Serialize, Apply })`.
+  이 방향이어야 새 저장 항목이 생겨도 PlayerDataService를 수정하지 않는다.
+- 저장 형태 (`Shared/Config/DataSchema`):
+  `{ Version = 1, Sections = { [섹션명] = 값 }, SessionLock = { JobId, At } }`.
+  섹션 기반이라 없는 섹션은 등록한 서비스의 Default로 채워진다 → 마이그레이션이 거의 필요 없다.
+- 등록된 섹션: **Cash / Loadout / Quests / Boss / Inventory**.
+  (Fishdex·Regions·Stats는 해당 기능이 아직 없다. 생기면 그 서비스가 섹션을 등록한다.)
+- UpdateAsync + pcall + 재시도 3회(지수 백오프 0.5→1.0), autosave 60초(dirty만),
+  PlayerRemoving 저장 + 잠금 해제, BindToClose 전원 저장.
+- 세션 잠금: 다른 JobId가 90초 안에 잠갔으면 빼앗지 않고 읽기전용으로 진행한다.
+  로드 실패도 읽기전용으로 떨어져 정상 데이터를 덮어쓰지 않는다.
+- 백엔드는 추상화되어 있고, DataStore를 쓸 수 없으면 인메모리로 폴백한다.
+  재시도·마이그레이션·잠금·autosave는 백엔드와 무관하게 같은 경로를 탄다.
+- **복원 규칙**: Apply는 완료·소유 플래그를 먼저 복원해야 한다. 그러지 않으면 로드 직후의
+  진행 이벤트가 이미 끝난 것을 다시 완료시켜 보상을 두 번 준다.
+  또한 복원은 Signal을 다시 발화시키므로, 구독자는 "이미 한 일인지"를 확인해야 한다.
