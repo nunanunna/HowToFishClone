@@ -1,7 +1,7 @@
 # Core Regression
 
 상태 표기: `[x]` = 플레이테스트로 검증됨. 코드가 맞아 보인다는 이유로 체크하지 않는다.
-마지막 전체 실행: 2026-08-27 (Phase 3)
+마지막 전체 실행: 2026-08-27 (Phase 4)
 
 ## Phase 0 — Architecture
 
@@ -45,9 +45,31 @@
 - [x] 엣지 — 부유 타임아웃 시 입질 예약 정리
 - [ ] 재입질 쿨다운(5초) 정밀 측정 — NOT TESTED (로그상 동작 확인만)
 
+## Phase 4 — Hook and Reel
+
+- [x] 후킹: 입질 창(0.4~1.2초) 안에 PrimaryAction → Hooked 전이 (여러 회 재현)
+- [x] 릴링: 홀드 시 물고기가 플레이어 쪽으로 견인, 텐션 상승 (2초에 58)
+- [x] 텐션 감소: 릴 정지 1초에 58 → 21
+- [x] 텐션 밴드 통지: Safe / Warning(50+) / Danger(80+) 전환 로그
+- [x] 착지: 물고기가 물 밖 지면(y=1.5, 플레이어 2.5스터드)에 놓이고 찌 회수, 세션 Idle, 물고기 Landed 유지
+- [x] 라인 끊김: 릴링하며 후퇴 → 텐션 100 → LineSnap, 물고기 Swimming 복귀, 찌 회수
+- [x] 슬랙 도주: 릴을 놓고 12초 방치 → 물고기가 라인 끊고 도주, 세션 Idle (무한 Hooked 갇힘 방지)
+- [x] 입질 창 밖 후킹 스팸 5회 → 무시, 찌 유지, 캐스트 취소 안 됨
+- [x] 육지 캐스트(MissedWater): 6초 후 자동 회수 → Idle
+- [x] 낚시 중 사망: 세션 종료 사유=PlayerDown, 찌 회수, 물고기 전원 Swimming 복귀
+- [x] 리스폰 후 풀 루프 재현 (캐스트→후킹→릴링→착지)
+- [x] 악용 — HookAttempt/ReelStart/ReelStop 32회 스팸 + 잘못된 인자: 전부 무시, 에러 0
+- [ ] 라인 최대거리(150) 초과 회수 — 부분 검증 (후퇴 테스트 중 LineTooLong 발동 관측, 전용 케이스 미작성)
+
 ## 환경 제약 (테스트 시 주의)
 
 - 이 MCP 세션은 뷰포트 렌더링이 없어 RenderStepped가 발화하지 않는다 → 프레임 로직은 Heartbeat 사용.
 - 이 환경에는 기본 PlayerModule이 주입되지 않는다 → 이동/카메라를 자체 컨트롤러가 소유.
 - user_mouse_input은 타임아웃, user_keyboard_input은 미전달 → 입력 테스트는 PlayerScripts.DebugInputBridge(BindableEvent) 사용:
   `bridge:Fire("Action", name, "Began"|"Ended")` / `bridge:Fire("Move", Vector3)` / `bridge:Fire("Look", Vector2)`
+- 테스트 스크립트 작성 시 주의: 브리지로 입력을 넣은 뒤 **서버 상태가 돌아올 때까지 기다린 다음** 상태 기반 루프에 진입할 것.
+  기다리지 않으면 루프 조건이 옛 상태로 평가되어 즉시 빠져나가고, 게임 버그처럼 보이는 오진을 만든다 (Phase 4에서 실제로 겪음).
+- exec VM의 `_G`에 담은 RemoteEvent 커넥션은 다른 datamodel(Server/Client) 호출을 끼우면 끊길 수 있다.
+  상태 관측 리스너는 그 리스너를 쓰는 호출 안에서 만들고 끝에 Disconnect할 것.
+- MCP로 스크립트를 **새로 생성**할 때 일부 한글 음절이 깨질 수 있다(낚→냚 관측). 생성 후 문자열을 확인하고
+  multi_edit의 부분 치환으로 교정하면 정상 반영된다. 로컬 `src/` 파일은 영향 없음.

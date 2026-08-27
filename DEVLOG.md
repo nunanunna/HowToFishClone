@@ -123,3 +123,40 @@ Known Issues:
 
 Next:
 - Phase 4 — Hook/Reel (입질 창 내 PrimaryAction=후킹, Hooked 상태, 릴링/텐션, 물고기 육지 끌어내기)
+
+## 2026-08-27 — Phase 4: Hook and Reel
+
+Implemented:
+- Fishing 리모트 4종 추가: HookAttempt / ReelStart / ReelStop (C→S), TensionChanged (S→C)
+- FishingService — Hooked 세션 상태, 후킹 판정(Biting 창 안에서만), 릴 입력, 텐션 0~100 누적·전송(0.1초 간격),
+  100 도달 시 LineSnap 세션 정리, 사망(PlayerDown)·라인 초과·캐스트 실패(MissedWater) 자동 회수
+- FishService — Hooked 몸싸움: 릴링 시 견인(REEL_SPEED × (1-ReelResistance)), 미릴링 시 도주(Speed × FightStrength),
+  주기적 서지(릴 25% 감속 + 텐션 2.2배)로 밀당 리듬, 착지 판정(플레이어 7스터드 이내 또는 존 이탈) 후 지면 레이캐스트 배치
+- 순환 require 회피: FishService가 FishingService에 핸들러 등록(SetHookHandler/SetFishReleaseHandler),
+  역방향 통지는 IsReeling/AddTension/NotifyLanded/NotifyFishEscaped 공개 API로만
+- FishingController — 상태별 입력 라우팅(Idle=캐스트 / Biting·Floating=후킹 / Hooked=릴링),
+  누른 시점의 의도를 기억해 뗄 때 처리(서버 상태 통지 지연에도 차지·릴링이 끊기지 않음),
+  후킹 성공 시 버튼을 계속 쥐고 있으면 자동으로 릴링 시작, 텐션 밴드 로그
+
+Fixed during verification (테스트가 잡아낸 실제 버그 2건):
+1. 육지에 떨어진 찌가 BobberFlying에 영원히 머물러 세션이 갇힘 → CAST_FLIGHT_TIMEOUT 6초 자동 회수(MissedWater)
+2. Hooked 상태에서 릴을 놓으면 탈출 수단이 없어 세션이 영구히 갇힘 → HOOK_SLACK_LIMIT 12초 슬랙 누적 시
+   물고기가 라인을 끊고 도주. 무한 갇힘을 막으면서 "포기하려면 릴을 놓고 기다린다"는 자연스러운 규칙도 됨
+- 부수: 입질 대기 최댓값(LongEel 11초)과 겹치던 부유 타임아웃 15초 → 30초로 상향 (Phase 3 Known Issue 해소)
+
+Verified (Play 모드, 2026-08-27):
+- 풀 루프 3회 성공: 캐스트 → 입질 → 후킹 → 릴링 → 착지 (물 밖 지면 y=1.5, 플레이어 2.5스터드, 찌 회수)
+- 텐션: 릴링 2초에 58 상승, 정지 1초에 21로 감소, Safe→Warning→Danger 밴드 전환 로그
+- 라인 끊김: 릴링하며 후퇴 → 텐션 100 → LineSnap → 물고기 Swimming 복귀
+- 슬랙 도주 12초, MissedWater 6초, PlayerDown 즉시 회수 전부 확인
+- 악용: 리모트 32회 스팸 + 잘못된 인자(문자열/테이블) → 전부 무시, 에러 0
+- 회귀: Phase 0~3 PASS (Remotes 6+7, 눈오차 0.000, 이동 8.1스터드, 물고기 8마리 존 유지)
+
+Known Issues:
+- 텐션 HUD 없음. 현재는 로그로만 확인 가능 — 사람이 실제로 플레이하려면 필수라 다음 작업 1순위.
+- 물고기 시각은 단색 블록, 낚싯줄(Beam) 없음 (아트/연출 후순위)
+- 라인 최대거리 전용 테스트 케이스 미작성 (후퇴 중 발동은 관측)
+
+Next:
+- Phase 4.5 — 최소 HUD (텐션 바 + 입질 프롬프트). 텐션은 게임 필의 핵심이라 Phase 5 전에 붙인다.
+- Phase 5 — 착지 물고기 플로핑 물리

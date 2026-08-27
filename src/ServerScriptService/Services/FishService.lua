@@ -1,6 +1,6 @@
 --!strict
--- 물고기 서버 AI. 스폰/스티어링/입질 예약을 소유한다.
--- 성능 예산(<40 물리 물고기)을 위해 Hooked/Landed 전까지는 물리 없이(Anchored) CFrame 갱신만 한다.
+-- 물고기 서버 AI. 스폰/스티어링/입질 예약/후킹 후 몸싸움을 소유한다.
+-- 성능 예산(<40 물리 물고기)을 위해 Landed 전까지는 물리 없이(Anchored) CFrame 갱신만 한다.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -22,12 +22,25 @@ local REBITE_COOLDOWN = 5 -- 도주한 물고기가 다시 관심 갖기까지
 local SURFACE_CLEARANCE = 1 -- 수면 아래 최소 깊이
 local WALL_MARGIN = 2
 
+-- 후킹 후 몸싸움
+local REEL_SPEED = 14 -- ReelResistance로 감쇠된다
+local TENSION_GAIN = 38 -- 릴링 중 초당 텐션 (FightStrength로 가중)
+local TENSION_DECAY = 40 -- 릴을 놓았을 때 초당 감소
+local SURGE_INTERVAL_MIN = 1.2
+local SURGE_INTERVAL_MAX = 3.0
+local SURGE_REEL_PENALTY = 0.25
+local SURGE_TENSION_MULT = 2.2
+local LAND_DISTANCE = 7 -- 플레이어와 이 거리 안이면 육지에 끌어올려진 것으로 본다
+-- 릴을 놓고 방치하면 물고기가 결국 라인을 끊고 도망간다.
+-- 세션이 Hooked에 영원히 갇히는 것을 막고, 포기 수단도 겸한다.
+local HOOK_SLACK_LIMIT = 12
+
 type Fish = {
 	id: string,
 	speciesId: string,
 	part: BasePart,
 	zone: BasePart,
-	state: string, -- "Swimming" | "Interested" | "Biting"
+	state: string, -- "Swimming" | "Interested" | "Biting" | "Hooked" | "Landed"
 	heading: number,
 	targetDepthOffset: number, -- 수면 기준 음수 오프셋
 	nextWanderAt: number,
@@ -35,6 +48,11 @@ type Fish = {
 	bitePlayer: Player?,
 	biteUntil: number?,
 	rebiteBlockedUntil: number,
+	hookPlayer: Player?,
+	hookBobber: BasePart?,
+	nextSurgeAt: number,
+	surgeUntil: number,
+	slackSeconds: number, -- 릴을 놓고 있는 누적 시간
 }
 
 local FishService = {}
@@ -52,6 +70,12 @@ local function isInZone(zone: BasePart, position: Vector3): boolean
 	local minB, maxB = zoneBounds(zone)
 	return position.X >= minB.X and position.X <= maxB.X
 		and position.Y >= minB.Y and position.Y <= maxB.Y + 0.5
+		and position.Z >= minB.Z and position.Z <= maxB.Z
+end
+
+local function isInZoneHorizontal(zone: BasePart, position: Vector3): boolean
+	local minB, maxB = zoneBounds(zone)
+	return position.X >= minB.X and position.X <= maxB.X
 		and position.Z >= minB.Z and position.Z <= maxB.Z
 end
 
@@ -123,6 +147,9 @@ local function spawnFish(zone: BasePart)
 		targetDepthOffset = depthOffset,
 		nextWanderAt = 0,
 		rebiteBlockedUntil = 0,
+		nextSurgeAt = 0,
+		surgeUntil = 0,
+		slackSeconds = 0,
 	}
 end
 
@@ -215,6 +242,151 @@ local function stepBiting(fish: Fish, now: number)
 	end
 end
 
+local function clearHook(fish: Fish)
+	fish.hookPlayer = nil
+	fish.hookBobber = nil
+	fish.biteBobber = nil
+	fish.bitePlayer = nil
+	fish.biteUntil = nil
+end
+
+local function landFish(fish: Fish, player: Player)
+	local def = FishDefinitions[fish.speciesId]
+	local character = player.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local basePos = hrp and hrp.Position or fish.part.Position
+
+	-- 플레이어 발밑 지면을 찾아 그 위에 올려놓는다 (물리 플로핑은 Phase 5)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local filter: { Instance } = { fish.part }
+	if character then
+		table.insert(filter, character)
+	end
+	local zones = workspace:FindFirstChild("FishingZones")
+	if zones then
+		table.insert(filter, zones)
+	end
+	params.FilterDescendantsInstances = filter
+
+	local origin = basePos + Vector3.new(0, 4, 0)
+	local hit = workspace:Raycast(origin, Vector3.new(0, -30, 0), params)
+	local landPos = hit and (hit.Position + Vector3.new(0, fish.part.Size.Y, 0))
+		or (basePos + Vector3.new(0, 1, 0))
+
+	fish.part.CFrame = CFrame.new(landPos)
+	clearHook(fish)
+	setFishState(fish, "Landed")
+	FishingService.NotifyLanded(player, fish.id)
+	Log.info(TAG, def.DisplayName .. " 착지")
+end
+
+local function stepHooked(fish: Fish, dt: number, now: number)
+	local player = fish.hookPlayer
+	local bobber = fish.hookBobber
+	if not player or player.Parent == nil or not bobber or bobber.Parent == nil then
+		return -- 세션 정리가 곧 releaseHooked를 호출한다
+	end
+	local character = player.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not hrp then
+		return
+	end
+	local def = FishDefinitions[fish.speciesId]
+
+	-- 서지: 물고기가 주기적으로 강하게 저항한다 (릴 감속 + 텐션 급증)
+	if now >= fish.nextSurgeAt then
+		fish.nextSurgeAt = now + rng:NextNumber(SURGE_INTERVAL_MIN, SURGE_INTERVAL_MAX)
+		fish.surgeUntil = now + rng:NextNumber(0.4, 1.0)
+	end
+	local surging = now < fish.surgeUntil
+
+	local pos = fish.part.Position
+	local flat = Vector3.new(hrp.Position.X - pos.X, 0, hrp.Position.Z - pos.Z)
+	local dist = flat.Magnitude
+	local dir = dist > 0.01 and flat.Unit or Vector3.new(0, 0, -1)
+
+	local reeling = FishingService.IsReeling(player)
+	if reeling then
+		fish.slackSeconds = 0
+	else
+		fish.slackSeconds += dt
+		if fish.slackSeconds >= HOOK_SLACK_LIMIT then
+			clearHook(fish)
+			fish.rebiteBlockedUntil = now + REBITE_COOLDOWN
+			setFishState(fish, "Swimming")
+			FishingService.NotifyFishEscaped(player, fish.id)
+			Log.debug(TAG, FishDefinitions[fish.speciesId].DisplayName .. " 라인 늘어져 도주")
+			return
+		end
+	end
+
+	local newPos
+	if reeling then
+		local reelSpeed = REEL_SPEED * (1 - def.Fishing.ReelResistance)
+		if surging then
+			reelSpeed *= SURGE_REEL_PENALTY
+		end
+		newPos = pos + dir * reelSpeed * dt
+	else
+		local fightSpeed = def.Movement.Speed * def.Fishing.FightStrength * (surging and 2 or 1)
+		newPos = pos - dir * fightSpeed * dt
+	end
+
+	-- 물 밖으로 끌려나오기 전까지는 수중 깊이를 유지한다
+	local minB, maxB = zoneBounds(fish.zone)
+	local y = math.clamp(pos.Y, minB.Y + 0.5, maxB.Y - SURFACE_CLEARANCE)
+	newPos = Vector3.new(newPos.X, y, newPos.Z)
+	fish.part.CFrame = CFrame.lookAt(newPos, newPos - dir)
+	-- 찌는 물고기 바로 위 수면에 붙어 따라간다
+	bobber.Position = Vector3.new(newPos.X, maxB.Y, newPos.Z)
+
+	local tensionDelta
+	if reeling then
+		tensionDelta = TENSION_GAIN * (0.4 + def.Fishing.FightStrength) * (surging and SURGE_TENSION_MULT or 1) * dt
+	else
+		tensionDelta = -TENSION_DECAY * dt
+	end
+	if FishingService.AddTension(player, tensionDelta) then
+		-- 라인이 끊겼다. 세션이 releaseHooked를 호출해 이미 이 물고기를 풀어준 상태.
+		return
+	end
+
+	if dist <= LAND_DISTANCE or not isInZoneHorizontal(fish.zone, newPos) then
+		landFish(fish, player)
+	end
+end
+
+-- FishingService가 호출한다 (후킹 요청) -----------------------------------------
+local function tryHook(player: Player, bobber: BasePart): string?
+	for _, fish in pairs(fishes) do
+		if fish.state == "Biting" and fish.bitePlayer == player and fish.biteBobber == bobber then
+			fish.hookPlayer = player
+			fish.hookBobber = bobber
+			fish.biteUntil = nil
+			fish.nextSurgeAt = os.clock() + rng:NextNumber(SURGE_INTERVAL_MIN, SURGE_INTERVAL_MAX)
+			fish.surgeUntil = 0
+			fish.slackSeconds = 0
+			setFishState(fish, "Hooked")
+			Log.debug(TAG, FishDefinitions[fish.speciesId].DisplayName .. " 후킹됨")
+			return fish.id
+		end
+	end
+	return nil
+end
+
+-- FishingService가 호출한다 (라인 끊김/재캐스트/사망/퇴장 등) ---------------------
+local function releaseHooked(fishId: string, reason: string)
+	local fish = fishes[fishId]
+	if not fish or fish.state ~= "Hooked" then
+		return
+	end
+	clearHook(fish)
+	fish.rebiteBlockedUntil = os.clock() + REBITE_COOLDOWN
+	setFishState(fish, "Swimming") -- stepSwimming이 존 안으로 되돌린다
+	Log.debug(TAG, ("%s 놓침 (%s)"):format(FishDefinitions[fish.speciesId].DisplayName, reason))
+end
+
 -- 부유 중인 찌마다 입질 예약을 만들고, 시간이 되면 물고기를 보낸다
 local function planBites(now: number)
 	local activeBobbers: { [BasePart]: boolean } = {}
@@ -280,11 +452,17 @@ local function step(dt: number)
 			stepInterested(fish, dt, now)
 		elseif fish.state == "Biting" then
 			stepBiting(fish, now)
+		elseif fish.state == "Hooked" then
+			stepHooked(fish, dt, now)
 		end
+		-- Landed: Phase 5의 플로핑 물리가 소유한다. 여기서는 아무것도 하지 않는다.
 	end
 end
 
 function FishService:Start()
+	FishingService.SetHookHandler(tryHook)
+	FishingService.SetFishReleaseHandler(releaseHooked)
+
 	local folder = workspace:FindFirstChild("FishingZones")
 	if folder then
 		for _, zone in ipairs(folder:GetChildren()) do
