@@ -1,39 +1,27 @@
 # Current Phase
 
-Phase 14 — Data persistence (다음 작업)
+Phase 15 — Polish and optimization (다음 작업)
 
-이유: Phase 13(멀티플레이 하드닝)은 이 환경에서 멀티클라이언트를 띄울 수 없어
-핵심 검증을 할 수 없다. 저장을 먼저 붙이면 그 뒤 실기기 멀티 테스트에서
-Phase 13 항목을 한 번에 확인할 수 있다. TESTS.md에 미검증으로 모아둔
-동시성 시나리오 목록이 Phase 13의 체크리스트다.
+Phase 13(멀티플레이 하드닝)은 이 환경에서 멀티클라이언트를 띄울 수 없어 핵심 검증을 할 수 없다.
+TESTS.md에 NOT TESTED로 모아둔 동시성·세션 항목이 Phase 13의 체크리스트이며,
+실기기 멀티 테스트에서 한 번에 확인한다.
 
 # Current Goal
 
-DataStore 영속화. 스펙 §45~46.
+폴리시와 최적화. 스펙 §41~44.
 
-1. `PlayerDataService` — **DataStore 직접 호출은 이 서비스에서만** 한다 (스펙 §45)
-2. 버전 스키마 + 마이그레이션:
-   `{ Version = 1, Cash, Equipment(소유 도구), Fishdex, Quests, Regions, Stats }`
-3. UpdateAsync + pcall + 재시도, autosave(주기), BindToClose
-4. 세션 검증: 같은 플레이어가 두 서버에 동시 접속했을 때 덮어쓰기 방지
-5. 기존 서비스 연동 — 각 서비스가 DataStore를 만지지 않고 PlayerDataService에
-   Load/Save 콜백을 등록하는 구조로:
-   - EconomyService: Cash
-   - LoadoutService: 소유 도구 목록 + 장착
-   - QuestService: 진행도·완료 플래그
-   - BossService: 처치 플래그
-   - InventoryService: 가방 내용 (FishRecord 배열)
+1. 성능: 물고기 40마리 동시 퍼덕임에서 프레임 확인 (지금은 8마리만 검증됨).
+   FishService의 퍼덕임 임펄스·클램프가 개수에 따라 어떻게 변하는지 실측할 것.
+2. 남은 미검증 항목 해소 — TESTS.md에서 `NOT TESTED`를 검색해 목록을 뽑을 것. 특히:
+   - 벽 뒤 공격/구매/판매 차단 (테스트 맵에 가림막이 없어 미검증)
+   - 실물 마우스·키보드 입력, 모바일 터치 UI
+3. 게임 필: 낚싯대 휘두름·릴링 피드백, 착지·타격 임팩트, 사운드 훅 위치 확보.
+4. 정리: 임시 디버그 로그 수준 점검(GameConfig.Debug.LogLevel), 미사용 코드 제거.
 
 주의:
-- **중복 지급 방지가 저장에서도 필요하다**: 로드 직후 보상이 다시 지급되지 않도록
-  완료 플래그를 먼저 복원할 것.
-- 스펙 §46이 요구하는 것을 전부 넣을 것: pcall / retry / UpdateAsync / session validation /
-  schema migration / autosave / BindToClose.
-- Studio에서 DataStore를 쓰려면 게임 설정에서 Studio API 접근을 허용해야 한다.
-  불가하면 인메모리 폴백을 두고 저장 로직 자체는 같은 경로를 타게 만들 것 (그리고 그 사실을 기록).
-
-검증: 저장 후 재접속 시 복원, 마이그레이션(구 버전 데이터), 저장 실패 시 재시도,
-BindToClose 동작, 로드 직후 퀘스트 보상 재지급 없음.
+- 스코프 크립 금지. 새 시스템(펫·트레이딩·일일 퀘스트 등)은 BACKLOG.md로.
+- **발행 후 즉시 확인할 것**: 이 place가 발행되면 DataStore가 실제로 동작하는지 먼저 검증한다.
+  현재는 PlaceId=0으로 인메모리 폴백이며, 그 사실이 TESTS.md Phase 14에 NOT TESTED로 기록돼 있다.
 
 # Blockers
 
@@ -55,6 +43,7 @@ None
 - Phase 10 — Equipment Shop
 - Phase 11 — Quests
 - Phase 12 — Boss: Shellback
+- Phase 14 — Data Persistence (Phase 13보다 먼저: 멀티 검증이 이 환경에서 불가)
 
 (전부 2026-08-27 검증·푸시. 상세는 DEVLOG.md)
 
@@ -91,3 +80,14 @@ Cash → Buy Heavy Rod → 퀘스트 → 보스 해금 → Shellback 처치 → 
 - Debug 모드에서만 노출되는 테스트 브리지: PlayerScripts.DebugInputBridge(입력),
   ServerStorage.DebugBossBridge(보스 강제 생성/제거). 검증이 느린 경로에는 이런 하네스를 만들 것.
 - 조작: WASD / 마우스 / 좌클릭(상황별) / E 잡기·놓기 / F 가방 / R 판매 / G 구매 / 1~5 장착.
+- **저장 항목이 생기면 PlayerDataService를 수정하지 말고 섹션을 등록**한다:
+  `PlayerDataService.RegisterSection(name, { Default, Serialize, Apply })`.
+  값이 바뀌는 지점(publish 경로)에서 `MarkDirty(player)`를 부를 것.
+  Apply는 **완료·소유 플래그를 먼저 복원**해야 한다. 그러지 않으면 로드 직후의 진행 이벤트가
+  이미 끝난 것을 다시 완료시켜 보상을 두 번 준다 (Phase 14에서 보스 무한 보상으로 실제 발현).
+- **복원은 이벤트를 다시 발화시킨다.** 복원 시 발화하는 Signal의 구독자는 "이미 한 일인지"를
+  반드시 확인해야 한다. BossService가 `HasDefeated`로 생성과 보상을 각각 막는 방식이 본보기다.
+- 데이터 하네스 `ServerStorage.DebugDataBridge`: Save / Reload / Dump / DumpJson / Wipe /
+  FailNext(n) / MakeOldVersion / Inject(json). 사용법은 TESTS.md 하단.
+- Studio 사본과 로컬 파일의 일치는 코드 골격 체크섬(주석·비ASCII 제외)으로 대조할 수 있다.
+  한글이 든 큰 편집은 multi_edit(JSON)보다 execute_luau로 `script.Source`를 치환하는 편이 안전하다.

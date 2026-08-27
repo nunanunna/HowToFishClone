@@ -3,6 +3,7 @@
 -- 그래서 이 서비스는 물고기를 직접 만들거나 지우지 않고, FishService의
 -- ConsumeForInventory / SpawnFromRecord 두 함수만 통해 소유권을 옮긴다.
 
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -12,6 +13,7 @@ local FishDefinitions = require(Shared.Definitions.FishDefinitions)
 
 local CarryService = require(script.Parent.CarryService)
 local FishService = require(script.Parent.FishService)
+local PlayerDataService = require(script.Parent.PlayerDataService)
 
 local TAG = "InventoryService"
 
@@ -43,6 +45,7 @@ end
 
 -- 클라이언트에 보낼 표시용 요약. 서버 내부 기록을 그대로 보내지 않는다.
 local function publish(player: Player)
+	PlayerDataService.MarkDirty(player)
 	local slots = getSlots(player)
 	local view = {}
 	for i = 1, SLOT_COUNT do
@@ -203,6 +206,45 @@ function InventoryService:Init()
 end
 
 function InventoryService:Start()
+	PlayerDataService.RegisterSection("Inventory", {
+		Default = function()
+			return {}
+		end,
+		Serialize = function(player: Player)
+			local slots = getSlots(player)
+			local out = {}
+			for i = 1, SLOT_COUNT do
+				local record = slots[i]
+				if record then
+					-- FishId도 함께 저장한다. 같은 물고기가 월드에 다시 나타나는 것을
+					-- SpawnFromRecord가 Id로 막기 때문에 Id를 잃으면 그 보호가 사라진다.
+					out[tostring(i)] = { Id = record.id, SpeciesId = record.speciesId, Defeated = record.defeated }
+				end
+			end
+			return out
+		end,
+		Apply = function(player: Player, value: any)
+			local slots = getSlots(player)
+			for i = 1, SLOT_COUNT do
+				slots[i] = nil
+			end
+			if typeof(value) == "table" then
+				for i = 1, SLOT_COUNT do
+					local saved = value[tostring(i)]
+					if typeof(saved) == "table" and typeof(saved.SpeciesId) == "string"
+						and FishDefinitions[saved.SpeciesId] then
+						slots[i] = {
+							id = typeof(saved.Id) == "string" and saved.Id or HttpService:GenerateGUID(false),
+							speciesId = saved.SpeciesId,
+							defeated = saved.Defeated ~= false,
+						}
+					end
+				end
+			end
+			publish(player)
+		end,
+	})
+
 	remotes.StoreRequest.OnServerEvent:Connect(onStoreRequest)
 	remotes.DropFromInventory.OnServerEvent:Connect(onDropFromInventory)
 	Players.PlayerAdded:Connect(publish)

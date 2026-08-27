@@ -1,7 +1,7 @@
 # Core Regression
 
 상태 표기: `[x]` = 플레이테스트로 검증됨. 코드가 맞아 보인다는 이유로 체크하지 않는다.
-마지막 전체 실행: 2026-08-27 (Phase 12)
+마지막 전체 실행: 2026-08-27 (Phase 14)
 
 ## 수용 테스트 — 스펙 §50 루트 (보스 이전 구간)
 
@@ -195,7 +195,7 @@ Spawn → Rod 장착 → Cast → Bite → Hook → Reel → Land → Flop → *
 - [x] 이벤트 구독 구조 검증: FishService/EconomyService는 퀘스트를 전혀 모르고
       QuestService만 Signal을 구독한다 (스펙 §33의 "퀘스트마다 스크립트 금지")
 - [x] 리스폰 유지 확인 (물고기 8마리)
-- [ ] 퀘스트 진행도 저장 — Phase 14 (현재는 서버 재시작 시 초기화)
+- [x] 퀘스트 진행도 저장 — Phase 14에서 구현·검증 (Quests 섹션)
 
 ## Phase 12 — Boss: Shellback
 
@@ -211,7 +211,7 @@ Spawn → Rod 장착 → Cast → Bite → Hook → Reel → Land → Flop → *
 - [x] 플레이어 넉백: 돌진 피격 시 속도 75로 46.5스터드 밀려나되 **HP 100 유지** (스펙 §36)
 - [x] HUD: 기절 시 체력바 색·문구 전환("기절! 지금 공격")
 - [ ] 여러 플레이어 동시 보스전 — NOT TESTED (멀티클라이언트 불가) — Phase 13
-- [ ] 보스 진행 플래그 저장 — Phase 14 (현재는 서버 재시작 시 초기화)
+- [x] 보스 진행 플래그 저장 — Phase 14에서 구현·검증 (Boss 섹션)
 
 ### 공략 구조 확인 (스펙 §34)
 테스트 과정에서 의도된 게임플레이가 실제로 요구된다는 것이 확인됐다:
@@ -219,6 +219,55 @@ Spawn → Rod 장착 → Cast → Bite → Hook → Reel → Land → Flop → *
 - 유도한 그 바위가 시야·이동 경로를 막으므로, 기절 후 **우회해서** 접근해야 한다
 - 우회 없이 직선 접근하면 바위에 막혀 사거리 안에 들어가지 못한다
 즉 "관찰 → 회피 → 물리 사고 → 공격 기회"가 위치 선정을 실제로 요구한다.
+
+## Phase 14 — Data Persistence
+
+백엔드: **인메모리 폴백**. 이 place는 발행되지 않아 PlaceId=0이고 DataStore 접근이 거부된다.
+재시도·마이그레이션·세션 잠금·autosave·BindToClose는 백엔드와 무관하게 **같은 코드 경로**를 탄다
+(`updateWithRetry` 하나로 모인다). 실제 DataStore 동작은 발행 후 재검증이 필요하다.
+
+- [x] 섹션 5개 등록: Boss / Cash / Inventory / Loadout / Quests
+      (각 서비스가 `RegisterSection`으로 등록하고 DataStore를 전혀 모른다 — 스펙 §45)
+- [x] 저장 페이로드 정확: `{Version=1, Sections={...}, SessionLock={JobId,At}}`
+      실측 예 — Cash 320, Loadout.Owned 5종, Boss.Defeated=["Shellback"], Quests 3개 진행·완료 플래그
+- [x] **저장 → 복원**: 저장 후 상태를 바꾸고(28 Shells, 가방 0/4) Reload →
+      저장 시점으로 정확히 복귀(20 Shells, 가방 1/4 Tiny Fin, 장착 Paddle)
+- [x] **로드 직후 퀘스트 보상 재지급 없음**: 복원 후 현금이 20 유지(40이 아님).
+      복원 뒤 물고기를 다시 잡아도 FirstCatch 보상이 재지급되지 않음(28 유지)
+- [x] 복원된 가방 기록이 유효: 복원된 Tiny Fin을 실제로 판매해 +8 Shells
+- [x] **마이그레이션**: 저장 데이터를 v0으로 낮추고 Quests 섹션을 삭제 → Reload →
+      v1로 승격, Quests는 Default로 채워짐(HUD가 FirstCatch 0/1로 되돌아감), 나머지 섹션은 보존
+- [x] **재시도**: 실패 2회 주입 → 3번째 시도에서 저장 성공 (경과 1.53s = 0.5+1.0 지수 백오프)
+- [x] 재시도 소진: 실패 3회 주입 → 저장 실패로 보고 (조용히 성공하지 않음)
+- [x] **로드 실패 시 덮어쓰기 방지**: 로드에 실패하면 기본값으로 진행하되 `ReadOnly`로 표시하고
+      이후 저장을 거부한다 → 남아 있는 정상 데이터를 망가뜨리지 않음
+- [x] 저장 데이터 없음(신규 플레이어): Wipe → Reload → 전 섹션 Default (0 Shells, 가방 0/4, BasicRod)
+- [x] 퇴장 저장: `PlayerRemoving`에서 저장하고 잠금을 해제하며 결과를 로그로 남긴다
+- [x] BindToClose 콜백이 종료 시 실행됨 ("종료 저장: 성공 0, 실패 0")
+- [ ] BindToClose가 **접속 중인 플레이어를 저장**하는지 — NOT TESTED.
+      Studio는 정지 시 플레이어를 먼저 내보내므로 콜백 시점에 대상이 0명이다.
+      실제 서버 종료에서 재확인 필요 (같은 `save()`를 호출하므로 경로 자체는 퇴장 저장으로 검증됨)
+- [ ] **실제 DataStore 동작** — NOT TESTED. PlaceId=0(미발행)으로 접근 거부.
+      발행 후 확인할 것: UpdateAsync 원자성, 쓰기 한도, 재접속 실복원
+- [ ] 두 서버 동시 접속 시 세션 잠금 — NOT TESTED (멀티 서버 불가) — Phase 13과 함께
+
+### 이 Phase에서 발견해 고친 버그
+
+- **보스가 재접속마다 부활하고 보상을 다시 줬다 (무한 재화)**.
+  데이터 복원 시 Quests 섹션 Apply가 `AllCompleted`를 다시 발화시켜 `spawnBoss`가 호출됐다.
+  수정: 생성은 `HasDefeated`로, 보상은 최초 처치 여부로 각각 차단.
+  - [x] 이미 처치한 복귀 플레이어(Defeated=["Shellback"]) 주입 → Reload → 보스 미생성
+  - [x] 퀘스트만 완료(Defeated=[]) 주입 → Reload → 보스 정상 생성
+  - [x] 이미 처치한 플레이어가 강제 생성된 보스를 다시 처치 → 현금 320 유지(+250 없음),
+        로그 "이미 처치한 보스라 보상을 주지 않는다"
+
+### Phase 14 이후 회귀 (스펙 §50 전 구간, 저장 붙은 상태)
+
+- [x] 낚시 3사이클 → 판매 → 현금 0 → 66, FirstCatch·Bruiser 완료
+- [x] Heavy Rod 구매 (66 → 6), 슬롯5 장착 확인
+- [x] Fishmonger 완료 → 모든 퀘스트 완료 → Shellback 자동 생성
+- [x] 보스전 완주: 스턴 26회 / 타격 26회로 300 HP 처치, 보상 250 → 현금 320
+- [x] 처치 직후 저장 → Reload: 현금 320, Heavy Rod 소유, Boss.Defeated 유지
 
 ## 환경 제약 (테스트 시 주의)
 
@@ -235,3 +284,20 @@ Spawn → Rod 장착 → Cast → Bite → Hook → Reel → Land → Flop → *
 - **서버 상태를 exec VM에서 `require`로 조회하지 말 것.** exec VM은 별도 require 캐시를 쓰므로
   서비스 모듈의 새 인스턴스를 받게 되고, 내부 테이블이 비어 있어 오진한다(Phase 8에서 가방이 0으로 보였다).
   대신 복제되는 것으로 확인할 것: 인스턴스 어트리뷰트, Workspace 상태, HUD 텍스트, 리모트 수신값.
+- **Memory 폴백은 DataStore와 한 가지가 다르다**: 인메모리는 로드된 테이블이 저장소의 테이블과
+  같은 객체라 로드 후 변경이 저장소에 즉시 보이지만, 실제 DataStore는 역직렬화된 복사본을 준다.
+  이 차이가 앨리어싱 버그를 가려 줄 수 있으므로, 발행 후 저장/복원을 다시 확인할 것.
+- 데이터 하네스: `ServerStorage.DebugDataBridge`(BindableFunction) — `Save` / `Reload`(load()와 같은 경로) /
+  `Dump` / `DumpJson`(지속된 값 원문) / `Wipe` / `FailNext(n)`(다음 n회 갱신 실패 주입) /
+  `MakeOldVersion`(버전 0으로 낮추고 마지막 섹션 삭제) / `Inject(json)`(복귀 플레이어 데이터 주입).
+- **보스전 하네스는 바위를 우회해야 한다**: 바위 정후방에 서면 기절 뒤 접근 경로가 그 바위에 막혀
+  사거리 안에 못 들어간다(실측 16.9스터드에서 헛스윙 10회). 유인 위치를 바위 측후방으로 잡고,
+  접근 중 레이캐스트로 바위가 걸리면 측면으로 비켜선 뒤 접근할 것.
+- MCP `multi_edit`는 JSON이라 Luau의 유니코드 이스케이프 문법을 쓸 수 없다. 한글이 든 큰 편집은
+  `execute_luau`로 `script.Source`를 직접 치환하는 편이 안전하다(Luau 이스케이프 사용 가능).
+  이스케이프는 손으로 쓰지 말고 파이썬으로 생성할 것.
+- Studio 사본과 로컬 `src/` 파일의 일치는 **주석·빈 줄·비ASCII를 제외한 코드 골격의 체크섬**으로
+  대조하면 빠르다(줄 수 / 길이 / 바이트 합). Phase 14에서 이 방법으로 손상된 한글 23곳과
+  미사용 require 1건, 포맷 불일치 2건을 찾았다.
+- 장시간 루프(보스전 등)는 `execute_luau` 호출 안에서 돌리면 MCP 요청이 타임아웃된다.
+  `task.spawn`으로 띄우고 `_G`에 진행 상황을 적어 두었다가 별도 호출로 폴링할 것.

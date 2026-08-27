@@ -16,6 +16,7 @@ local QuestDefinitions = require(Shared.Definitions.QuestDefinitions)
 local EconomyService = require(script.Parent.EconomyService)
 local FishService = require(script.Parent.FishService)
 local LoadoutService = require(script.Parent.LoadoutService)
+local PlayerDataService = require(script.Parent.PlayerDataService)
 
 local TAG = "QuestService"
 
@@ -44,6 +45,7 @@ end
 
 -- 클라이언트에는 표시에 필요한 것만 보낸다.
 local function publish(player: Player)
+	PlayerDataService.MarkDirty(player)
 	local quests = getQuests(player)
 	local view = {}
 	for _, def in ipairs(QuestDefinitions.Quests) do
@@ -131,6 +133,45 @@ function QuestService:Init()
 end
 
 function QuestService:Start()
+	PlayerDataService.RegisterSection("Quests", {
+		Default = function()
+			return {}
+		end,
+		Serialize = function(player: Player)
+			local out = {}
+			for id, state in pairs(getQuests(player)) do
+				out[id] = { Progress = state.progress, Completed = state.completed }
+			end
+			return out
+		end,
+		Apply = function(player: Player, value: any)
+			local quests = getQuests(player)
+			-- 완료 플래그를 먼저 복원한다. 그러지 않으면 로드 직후 진행 이벤트가
+			-- 이미 끝난 퀘스트를 다시 완료시켜 보상을 두 번 준다.
+			for _, def in ipairs(QuestDefinitions.Quests) do
+				local saved = typeof(value) == "table" and value[def.Id] or nil
+				local state = quests[def.Id]
+				if typeof(saved) == "table" then
+					state.completed = saved.Completed == true
+					state.progress = typeof(saved.Progress) == "number"
+						and math.clamp(math.floor(saved.Progress), 0, def.Amount)
+						or 0
+					if state.completed then
+						state.progress = def.Amount
+					end
+				else
+					state.completed = false
+					state.progress = 0
+				end
+			end
+			publish(player)
+			if allCompleted(quests) then
+				-- 이미 다 끝낸 플레이어는 보스가 바로 해금되어야 한다
+				QuestService.AllCompleted:Fire(player)
+			end
+		end,
+	})
+
 	-- 조건 종류가 늘면 여기에 구독을 한 줄 더한다. 이벤트를 내는 쪽은 퀘스트를 모른다.
 	FishService.FishCaught:Connect(function(player: Player, speciesId: string)
 		advance(player, "Catch", speciesId)

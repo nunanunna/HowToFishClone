@@ -15,6 +15,7 @@ local BossDefinitions = require(Shared.Definitions.BossDefinitions)
 
 local CombatService = require(script.Parent.CombatService)
 local EconomyService = require(script.Parent.EconomyService)
+local PlayerDataService = require(script.Parent.PlayerDataService)
 local QuestService = require(script.Parent.QuestService)
 
 local TAG = "BossService"
@@ -51,6 +52,7 @@ local BossService = {}
 
 local boss: BossRuntime? = nil
 local unlocked: { [Player]: boolean } = {}
+local defeatedBy: { [Player]: { [string]: boolean } } = {}
 local remotes: { BossChanged: RemoteEvent }
 
 local function ensureFolder(name: string): Folder
@@ -260,9 +262,8 @@ local function stepBoss(runtime: BossRuntime, dt: number, now: number)
 		local limit = def.ArenaRadius - def.Size.Z / 2
 		if flatOffset.Magnitude > limit then
 			local clamped = def.ArenaCenter + flatOffset.Unit * limit
-			runtime.part.CFrame = CFrame.lookAt(
-				Vector3.new(clamped.X, runtime.part.Position.Y, clamped.Z),
-				Vector3.new(clamped.X, runtime.part.Position.Y, clamped.Z) + direction)
+			local at = Vector3.new(clamped.X, runtime.part.Position.Y, clamped.Z)
+			runtime.part.CFrame = CFrame.lookAt(at, at + direction)
 			setState(runtime, "Recover", def.RecoverSeconds)
 			return
 		end
@@ -330,7 +331,17 @@ local function applyDamage(id: string, damage: number, _knockback: Vector3, atta
 	runtime.health = 0
 	runtime.defeated = true
 	setState(runtime, "Defeated")
-	EconomyService.AddCash(attacker, runtime.def.Reward.Cash, "보스 " .. runtime.def.Id)
+	-- 처치 기록이 저장되므로, 재접속 뒤 다시 처치해도 보상을 또 주면 무한 재화가 된다.
+	-- 기록을 세우기 전에 최초 처치인지 판단해야 한다.
+	local firstTime = not BossService.HasDefeated(attacker, runtime.def.Id)
+	defeatedBy[attacker] = defeatedBy[attacker] or {}
+	defeatedBy[attacker][runtime.def.Id] = true
+	PlayerDataService.MarkDirty(attacker)
+	if firstTime then
+		EconomyService.AddCash(attacker, runtime.def.Reward.Cash, "보스 " .. runtime.def.Id)
+	else
+		Log.info(TAG, attacker.Name .. "는 이미 처치한 보스라 보상을 주지 않는다")
+	end
 	Log.info(TAG, attacker.Name .. "가 " .. runtime.def.DisplayName .. "를 처치")
 
 	local part = runtime.part
@@ -348,6 +359,11 @@ function BossService.IsUnlocked(player: Player): boolean
 	return unlocked[player] == true
 end
 
+function BossService.HasDefeated(player: Player, bossId: string): boolean
+	local record = defeatedBy[player]
+	return record ~= nil and record[bossId] == true
+end
+
 function BossService.GetState(): string?
 	return boss and boss.state or nil
 end
@@ -360,6 +376,30 @@ function BossService:Init()
 end
 
 function BossService:Start()
+	PlayerDataService.RegisterSection("Boss", {
+		Default = function()
+			return { Defeated = {} }
+		end,
+		Serialize = function(player: Player)
+			local list = {}
+			for bossId in pairs(defeatedBy[player] or {}) do
+				table.insert(list, bossId)
+			end
+			return { Defeated = list }
+		end,
+		Apply = function(player: Player, value: any)
+			local record = {}
+			if typeof(value) == "table" and typeof(value.Defeated) == "table" then
+				for _, bossId in ipairs(value.Defeated) do
+					if BossDefinitions[bossId] then
+						record[bossId] = true
+					end
+				end
+			end
+			defeatedBy[player] = record
+		end,
+	})
+
 	CombatService.RegisterDamageable({
 		GetFolder = function()
 			return workspace:FindFirstChild(BOSS_FOLDER)
@@ -369,15 +409,18 @@ function BossService:Start()
 	})
 
 	-- 해금 조건: 퀘스트를 전부 끝낸 플레이어가 나오면 보스가 생성된다 (스펙 §50의 Boss unlock).
+	-- 이미 처치한 플레이어에게는 다시 생성하지 않는다. 데이터 복원 시 이 이벤트가
+	-- 다시 발화하므로, 이 조건이 없으면 재접속마다 보스가 부활한다.
 	QuestService.AllCompleted:Connect(function(player: Player)
 		unlocked[player] = true
-		if not boss then
+		if not boss and not BossService.HasDefeated(player, BOSS_ID) then
 			spawnBoss(BossDefinitions[BOSS_ID])
 		end
 	end)
 
 	Players.PlayerRemoving:Connect(function(player)
 		unlocked[player] = nil
+		defeatedBy[player] = nil
 	end)
 
 	-- 테스트 하네스. 보스는 퀘스트 3개를 끝내야 생성되므로 반복 검증이 매우 느리다.

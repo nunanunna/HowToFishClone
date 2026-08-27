@@ -510,3 +510,67 @@ Known Issues:
 Next:
 - Phase 13 — Multiplayer hardening (스펙 §MULTIPLAYER TESTS의 동시성 시나리오)
 - Phase 14 — Data persistence (DataStore, 버전 스키마, autosave, BindToClose)
+
+## 2026-08-27 — Phase 14: Data Persistence
+
+Implemented:
+- `Shared/Config/DataSchema` — 저장 형태와 버전.
+  `{ Version, Sections = { [섹션명] = 값 }, SessionLock = { JobId, At } }`.
+  `Migrate`가 낮은 버전을 순차 적용하고, 없는 섹션은 그 섹션을 등록한 서비스의 Default로 채워진다.
+  섹션 기반이라 새 기능이 생겨도 마이그레이션이 거의 필요 없다.
+- `PlayerDataService` — **DataStore 직접 호출은 이 서비스에서만** (스펙 §45).
+  다른 서비스는 `RegisterSection(name, { Default, Serialize, Apply })`만 부르고
+  자기 데이터가 어떻게 저장되는지 모른다. QuestService가 Signal을 구독하는 것과 같은 방향의 의존성 역전이다.
+  - 백엔드 추상화: `GetDataStore` + 실제 `GetAsync` 프로브가 모두 통과해야 DataStore를 쓰고,
+    아니면 인메모리로 폴백한다. 어느 쪽이든 `updateWithRetry` 한 경로로 모인다.
+  - 재시도: `UpdateAsync`를 pcall로 3회, 지수 백오프(0.5 → 1.0).
+  - 세션 잠금: `SessionLock.JobId`가 다른 서버이고 90초 안이면 잠금을 빼앗지 않고
+    읽기전용으로 진행한다 → 다른 서버의 데이터를 덮어쓰지 않는다.
+  - autosave 60초(dirty 표시된 플레이어만), `PlayerRemoving` 저장 + 잠금 해제, `BindToClose` 전원 저장.
+- 섹션 등록 5개 — EconomyService(Cash) / LoadoutService(Loadout) / QuestService(Quests) /
+  BossService(Boss) / InventoryService(Inventory).
+  `MarkDirty`는 각 서비스의 publish 경로에 붙여 두어, 값이 바뀌면 autosave 대상이 된다.
+- Quests 섹션 Apply는 **완료 플래그를 먼저 복원한다**. 그러지 않으면 로드 직후의 진행 이벤트가
+  이미 끝난 퀘스트를 다시 완료시켜 보상을 두 번 준다.
+- Inventory 섹션은 FishId까지 저장한다. `SpawnFromRecord`가 Id로 중복 생성을 막기 때문에
+  Id를 잃으면 그 보호가 사라진다.
+- 테스트 하네스 `ServerStorage.DebugDataBridge` (Debug 전용):
+  Save / Reload / Dump / DumpJson / Wipe / FailNext(n) / MakeOldVersion / Inject(json).
+  이 환경에서는 재접속을 만들 수 없어, 저장·복원·마이그레이션·재시도를 확인할 다른 방법이 없다.
+
+Fixed:
+- **보스가 재접속마다 부활하고 보상을 다시 줬다 (무한 재화 획득)**.
+  데이터 복원 시 Quests 섹션의 Apply가 `QuestService.AllCompleted`를 다시 발화시키고,
+  BossService의 핸들러가 조건 없이 `spawnBoss`를 불렀다. 복원 자체는 정상 동작이므로
+  버그는 "이미 처치했는지 보지 않은 것"이었다.
+  수정: 생성은 `BossService.HasDefeated`로 막고, 보상은 기록을 세우기 **전에** 최초 처치인지 판단해 막는다.
+  이 버그는 Phase 14에서 처치 기록을 저장하기 시작해서야 발현했다.
+- `Reload` 하네스가 `load()`를 우회해 자체 읽기 로직을 갖고 있었다 → 마이그레이션과 잠금 처리가
+  검증되지 않는다. `load(player)`를 그대로 부르게 고쳤다(같은 JobId라 잠금 충돌이 없다).
+- 시작 로그가 "섹션 4개"로 잘못 나왔다. `PlayerDataService:Start`는 알파벳 순서상 QuestService보다
+  먼저 돌아 그 시점엔 4개였다. 로그를 `task.defer` 안으로 옮겨 최종 개수(5개)를 보고하게 했다.
+- Studio 사본의 한글 23곳이 깨져 있었다(서버스/갱습/준버/보룡/밖았지 등). 코드 골격 체크섬으로
+  로컬 정본과 대조해 일괄 교정하고, 미사용 `RunService` require 1건과 포맷 불일치 2건도 정리했다.
+  이제 6개 모듈 전부 코드 골격이 로컬과 바이트 단위로 일치한다.
+
+Verified (Studio Play 모드, 2026-08-27) — 상세는 TESTS.md:
+- 저장 → 상태 변경 → Reload: 저장 시점으로 정확히 복귀 (28 → 20 Shells, 가방 0/4 → 1/4)
+- 로드 직후 퀘스트 보상 재지급 없음, 복원 뒤 재포획에도 재지급 없음
+- 마이그레이션: v0 + Quests 섹션 삭제 → v1 승격, Quests만 Default로 복구, 나머지 보존
+- 재시도: 실패 2회 주입 시 3번째에 성공(1.53s 백오프), 3회 주입 시 실패로 보고
+- 로드 실패 → 읽기전용 → 이후 저장 거부 (정상 데이터 보호)
+- 신규 플레이어(데이터 없음) → 전 섹션 Default
+- 보스 재보상 차단 양방향 확인 (이미 처치 → 미생성·무보상 / 미처치 → 정상 생성)
+- 스펙 §50 전 구간 회귀: 현금 0 → 320, Heavy Rod 구매, 퀘스트 3개, Shellback 처치,
+  처치 직후 저장·복원까지 유지
+
+Known Issues:
+- 실제 DataStore는 미검증. 이 place가 발행되지 않아 PlaceId=0이고 접근이 거부된다(인메모리 폴백).
+  발행 후 UpdateAsync 원자성·쓰기 한도·실제 재접속 복원을 확인해야 한다.
+- BindToClose가 **접속 중인 플레이어를 저장**하는지는 미검증. Studio는 정지 시 플레이어를 먼저
+  내보내므로 콜백 시점에 대상이 0명이다. 같은 `save()`를 호출하므로 경로는 퇴장 저장으로 검증됐다.
+- 두 서버 동시 접속 시 세션 잠금은 미검증 (멀티 서버 불가) — Phase 13 항목과 함께 실기기에서.
+
+Next:
+- Phase 15 — Polish and optimization. 남은 미검증 항목(실기기 입력·UI, 40마리 퍼덕임 성능,
+  벽 뒤 공격 차단)과 스펙 §41~44를 함께 본다.
