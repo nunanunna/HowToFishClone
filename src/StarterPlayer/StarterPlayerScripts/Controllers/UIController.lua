@@ -212,7 +212,10 @@ function UIController:Start()
 	local _gui, fill, tensionBar, bite, biteScale, hint, heldItem, bag, cash = build(playerGui)
 
 	local function applyState(state: string)
-		if EconomyController.NearSellStation and InventoryController.Count() > 0 then
+		local offer = EconomyController.ShopOffer
+		if EconomyController.NearShopStation and offer then
+			hint.Text = ("G %s 구매 · %d Shells"):format(offer.Id, offer.Price)
+		elseif EconomyController.NearSellStation and InventoryController.Count() > 0 then
 			hint.Text = SELL_HINT
 		elseif InteractionController.IsCarrying() then
 			hint.Text = CARRY_HINT

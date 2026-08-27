@@ -336,6 +336,13 @@ function FishingService.IsReeling(player: Player): boolean
 	return session ~= nil and session.state == "Hooked" and session.reeling
 end
 
+-- 현재 세션이 쓰는 낚싯대의 릴링 배수. 좋은 낚싯대가 더 빨리 감는다.
+function FishingService.GetReelPower(player: Player): number
+	local session = sessions[player]
+	local rod = session and RodDefinitions[session.rodId]
+	return rod and rod.ReelPower or 1
+end
+
 -- 텐션 가감. 100 도달 시 라인이 끊기고 세션이 정리되며 true를 반환한다.
 function FishingService.AddTension(player: Player, delta: number): boolean
 	local session = sessions[player]

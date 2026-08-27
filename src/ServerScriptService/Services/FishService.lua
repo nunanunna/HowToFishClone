@@ -57,6 +57,17 @@ local THROWN_MIN_AIRTIME = 0.35
 local THROWN_MAX_AIRTIME = 8
 -- 피격 시 잠깐 퍼덕임이 멈춘다. 때릴 때마다 잠시 뻗는 리듬이 생겨 제압하는 느낌이 난다.
 local STUN_DURATION = 0.8
+-- 잡힌 만큼 수역을 다시 채운다. 없으면 물고기가 고갈되어 게임이 멈춘다.
+-- 즉시 채우면 너무 쉬우니 간격을 두고 한 마리씩 보충한다.
+local RESTOCK_INTERVAL = 8
+
+-- 아직 "물에 있는" 상태들. Landed 이후는 이미 잡힌 것으로 보고 개체수에 세지 않는다.
+local IN_WATER_STATES: { [string]: boolean } = {
+	Swimming = true,
+	Interested = true,
+	Biting = true,
+	Hooked = true,
+}
 local KILL_PLANE_Y = -50
 
 type Fish = {
@@ -447,7 +458,7 @@ local function stepHooked(fish: Fish, dt: number, now: number)
 
 	local newPos
 	if reeling then
-		local reelSpeed = REEL_SPEED * (1 - def.Fishing.ReelResistance)
+		local reelSpeed = REEL_SPEED * (1 - def.Fishing.ReelResistance) * FishingService.GetReelPower(player)
 		if surging then
 			reelSpeed *= SURGE_REEL_PENALTY
 		end
@@ -564,8 +575,41 @@ local function planBites(now: number)
 	end
 end
 
+local nextRestockAt = 0
+
+-- 수역별로 물에 있는 물고기 수를 세고 부족하면 한 마리 보충한다.
+local function restock(now: number)
+	if now < nextRestockAt then
+		return
+	end
+	nextRestockAt = now + RESTOCK_INTERVAL
+
+	local folder = workspace:FindFirstChild("FishingZones")
+	if not folder then
+		return
+	end
+	for _, zone in ipairs(folder:GetChildren()) do
+		if zone:IsA("BasePart") then
+			local target = zone:GetAttribute("FishPopulation")
+			if typeof(target) == "number" then
+				local alive = 0
+				for _, fish in pairs(fishes) do
+					if fish.zone == zone and IN_WATER_STATES[fish.state] then
+						alive += 1
+					end
+				end
+				if alive < target then
+					spawnFish(zone)
+					Log.debug(TAG, ("%s 보충 (%d/%d)"):format(zone.Name, alive + 1, target))
+				end
+			end
+		end
+	end
+end
+
 local function step(dt: number)
 	local now = os.clock()
+	restock(now)
 	planBites(now)
 	for id, fish in pairs(fishes) do
 		if fish.part.Parent == nil then

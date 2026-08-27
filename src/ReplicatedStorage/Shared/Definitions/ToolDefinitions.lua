@@ -26,6 +26,12 @@ local ToolDefinitions: { [string]: ToolDefinition } = {
 		Kind = "Rod",
 		Slot = 1,
 	},
+	HeavyRod = {
+		Id = "HeavyRod",
+		DisplayName = "Heavy Rod",
+		Kind = "Rod",
+		Slot = 5,
+	},
 	Paddle = {
 		Id = "Paddle",
 		DisplayName = "Wooden Paddle",
@@ -83,8 +89,9 @@ end
 local Module = {
 	Tools = ToolDefinitions,
 	SlotLookup = slotLookup,
-	-- MVP 기본 지급. Phase 10에서 상점 구매 결과로 대체한다.
+	-- 시작 지급. Heavy Rod처럼 사야 하는 것은 여기 없다.
 	StartingTools = { "BasicRod", "Paddle", "SpringGlove", "Harpoon" },
+	MaxSlot = 5,
 	DefaultEquipped = "BasicRod",
 }
 
