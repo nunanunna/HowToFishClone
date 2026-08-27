@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Log = require(Shared.Utils.Log)
+local Signal = require(Shared.Utils.Signal)
 local FishDefinitions = require(Shared.Definitions.FishDefinitions)
 
 local ShopDefinitions = require(Shared.Definitions.ShopDefinitions)
@@ -27,6 +28,9 @@ local PURCHASE_COOLDOWN = 0.4
 type Transaction = { speciesId: string, value: number }
 
 local EconomyService = {}
+
+-- 게임플레이 이벤트. QuestService가 구독한다.
+EconomyService.FishSold = Signal.new() -- (player, speciesId, value)
 
 local cash: { [Player]: number } = {}
 local lastSellAt: { [Player]: number } = {}
@@ -97,6 +101,7 @@ local function sellSlot(player: Player, index: number): Transaction?
 	cash[player] = getCash(player) + value
 	local entry: Transaction = { speciesId = record.speciesId, value = value }
 	table.insert(transactions[player], entry)
+	EconomyService.FishSold:Fire(player, record.speciesId, value)
 	return entry
 end
 
@@ -204,6 +209,17 @@ local function onPurchaseRequest(player: Player, toolId: any)
 	publishCash(player)
 	remotes.PurchaseResult:FireClient(player, true, toolId, nil)
 	Log.info(TAG, ("%s 구매: %s -%d Shells (잔액 %d)"):format(player.Name, toolId, entry.Price, getCash(player)))
+end
+
+-- 판매 외의 경로로 통화를 지급한다 (퀘스트 보상 등).
+-- 지급 자체는 단순하지만, 중복 지급 방지는 호출하는 쪽 책임이다.
+function EconomyService.AddCash(player: Player, amount: number, reason: string)
+	if amount <= 0 then
+		return
+	end
+	cash[player] = getCash(player) + math.floor(amount)
+	publishCash(player)
+	Log.info(TAG, ("%s +%d Shells (%s, 보유 %d)"):format(player.Name, math.floor(amount), reason, getCash(player)))
 end
 
 function EconomyService.GetCash(player: Player): number

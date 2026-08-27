@@ -170,7 +170,7 @@ local function onRequestAttack(player: Player, origin: any, direction: any)
 	end
 
 	local knockback = (dir + Vector3.yAxis * def.Combat.KnockUp).Unit * def.Combat.Knockback
-	local hit, defeated = FishService.ApplyDamage(fishId, def.Combat.Damage, knockback)
+	local hit, defeated = FishService.ApplyDamage(fishId, def.Combat.Damage, knockback, player)
 	remotes.AttackResult:FireClient(player, hit, hit and targetPart.Position or nil)
 	if defeated then
 		Log.debug(TAG, ("%s가 %s로 제압"):format(player.Name, def.DisplayName))

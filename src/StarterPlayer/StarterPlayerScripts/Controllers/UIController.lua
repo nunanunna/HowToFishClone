@@ -16,6 +16,7 @@ local InteractionController = require(script.Parent.InteractionController)
 local EconomyController = require(script.Parent.EconomyController)
 local InventoryController = require(script.Parent.InventoryController)
 local LoadoutController = require(script.Parent.LoadoutController)
+local QuestController = require(script.Parent.QuestController)
 
 local BAND_COLORS: { [string]: Color3 } = {
 	Safe = Color3.fromRGB(90, 200, 120),
@@ -197,8 +198,46 @@ local function build(parent: Instance)
 	cashStroke.Color = Color3.fromRGB(30, 25, 5)
 	cashStroke.Parent = cash
 
+	-- 현재 목표 (좌상단, 통화 아래). 스펙 §39의 Current Objective.
+	local objective = Instance.new("TextLabel")
+	objective.Name = "Objective"
+	objective.AnchorPoint = Vector2.new(0, 0)
+	objective.Position = UDim2.new(0, 20, 0, 46)
+	objective.Size = UDim2.fromOffset(420, 20)
+	objective.BackgroundTransparency = 1
+	objective.Font = Enum.Font.GothamMedium
+	objective.TextSize = 15
+	objective.TextXAlignment = Enum.TextXAlignment.Left
+	objective.TextColor3 = Color3.fromRGB(225, 235, 245)
+	objective.TextTransparency = 0.15
+	objective.Text = ""
+	objective.Parent = gui
+	local objectiveStroke = Instance.new("UIStroke")
+	objectiveStroke.Thickness = 2
+	objectiveStroke.Transparency = 0.45
+	objectiveStroke.Color = Color3.fromRGB(0, 0, 0)
+	objectiveStroke.Parent = objective
+
+	-- 퀘스트 완료 알림. 잠깐 떴다 사라진다.
+	local toast = Instance.new("TextLabel")
+	toast.Name = "Toast"
+	toast.AnchorPoint = Vector2.new(0.5, 0)
+	toast.Position = UDim2.fromScale(0.5, 0.16)
+	toast.Size = UDim2.fromOffset(460, 34)
+	toast.BackgroundTransparency = 1
+	toast.Font = Enum.Font.FredokaOne
+	toast.TextSize = 26
+	toast.TextColor3 = Color3.fromRGB(150, 235, 170)
+	toast.Text = ""
+	toast.Visible = false
+	toast.Parent = gui
+	local toastStroke = Instance.new("UIStroke")
+	toastStroke.Thickness = 3
+	toastStroke.Color = Color3.fromRGB(10, 40, 20)
+	toastStroke.Parent = toast
+
 	gui.Parent = parent
-	return gui, fill, tension, bite, biteScale, hint, heldItem, bag, cash
+	return gui, fill, tension, bite, biteScale, hint, heldItem, bag, cash, objective, toast
 end
 
 function UIController:Start()
@@ -209,7 +248,7 @@ function UIController:Start()
 		existing:Destroy()
 	end
 
-	local _gui, fill, tensionBar, bite, biteScale, hint, heldItem, bag, cash = build(playerGui)
+	local _gui, fill, tensionBar, bite, biteScale, hint, heldItem, bag, cash, objective, toast = build(playerGui)
 
 	local function applyState(state: string)
 		local offer = EconomyController.ShopOffer
@@ -280,6 +319,37 @@ function UIController:Start()
 	end
 	applyCash()
 	EconomyController.CashChanged:Connect(applyCash)
+
+	local function applyQuest()
+		local current = QuestController.GetCurrent()
+		if current then
+			objective.Text = ("목표: %s (%d/%d)"):format(current.Objective, current.Progress, current.Amount)
+		else
+			objective.Text = ""
+		end
+	end
+	applyQuest()
+	QuestController.Changed:Connect(applyQuest)
+
+	local toastToken = 0
+	QuestController.Completed:Connect(function(_questId: string, displayName: string)
+		toastToken += 1
+		local token = toastToken
+		toast.Text = ("퀘스트 완료 — %s"):format(displayName)
+		toast.Visible = true
+		toast.TextTransparency = 0
+		task.delay(2.2, function()
+			if token ~= toastToken then
+				return -- 그사이 새 알림이 떴다
+			end
+			TweenService:Create(toast, TweenInfo.new(0.5), { TextTransparency = 1 }):Play()
+			task.delay(0.55, function()
+				if token == toastToken then
+					toast.Visible = false
+				end
+			end)
+		end)
+	end)
 	EconomyController.NearStationChanged:Connect(function()
 		applyState(FishingController.State)
 	end)

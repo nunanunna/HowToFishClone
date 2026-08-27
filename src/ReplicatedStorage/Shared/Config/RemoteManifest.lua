@@ -52,7 +52,12 @@ local RemoteManifest: { [string]: { [string]: RemoteClassName } } = {
 		-- S→C: 구매 결과 (인자: 성공 여부, 품목 Id, 사유)
 		PurchaseResult = "RemoteEvent",
 	},
-	Quest = {},
+	Quest = {
+		-- S→C: 퀘스트 상태 전체 (진행도·완료 여부)
+		QuestChanged = "RemoteEvent",
+		-- S→C: 방금 완료된 퀘스트 (인자: 퀘스트 Id, 보상 요약)
+		QuestCompleted = "RemoteEvent",
+	},
 	Interaction = {
 		-- C→S: 잡기 요청 (인자: 대상 BasePart). 거리·시야·상태는 서버가 검증
 		GrabRequest = "RemoteEvent",

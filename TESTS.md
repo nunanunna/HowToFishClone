@@ -1,7 +1,7 @@
 # Core Regression
 
 상태 표기: `[x]` = 플레이테스트로 검증됨. 코드가 맞아 보인다는 이유로 체크하지 않는다.
-마지막 전체 실행: 2026-08-27 (Phase 10)
+마지막 전체 실행: 2026-08-27 (Phase 11)
 
 ## 수용 테스트 — 스펙 §50 루트 (보스 이전 구간)
 
@@ -13,7 +13,8 @@ Spawn → Rod 장착 → Cast → Bite → Hook → Reel → Land → Flop → *
 - [x] 판매액 정확: Tiny Fin 8 Shells × 2마리 = 8 → 24 Shells
 - [x] **Heavy Rod 구매**: 물고기 7마리를 실제로 낚아 62 Shells를 벌고 60에 구매 (잔액 2),
       장착 후 캐스트 거리 36.6 → 70.7스터드로 실측 차이 확인
-- [ ] 퀘스트 진행 — Phase 11
+- [x] **퀘스트 진행**: 3개 전부 완료 (FirstCatch → Bruiser → Fishmonger),
+      목표 자동 전환과 보상 20/30/40 Shells 지급 확인
 - [ ] 보스 해금·처치 — Phase 12
 
 ## Phase 0 — Architecture
@@ -181,6 +182,19 @@ Spawn → Rod 장착 → Cast → Bite → Hook → Reel → Land → Flop → *
       4/4 상태에서 5번째 저장 시도 → 거부되고 물고기는 월드에 그대로 남음 (손실 없음)
 - [x] 물고기 리스폰: 8마리 중 3마리 제거 → 26초 후 8마리로 자동 복구
 - [ ] 벽 너머 구매/판매 차단 — NOT TESTED (테스트 맵에 가림막 없음)
+
+## Phase 11 — Quests
+
+- [x] HUD 목표 표시: 미완료 중 Order가 가장 낮은 퀘스트를 "목표: ... (진행/목표)" 형식으로
+- [x] FirstCatch(Catch 1): 낚시 1회 — 제압하지 않아도 완료, 보상 20 Shells, 목표 자동 전환
+- [x] Bruiser(Defeat 3): 진행도 1/3 → 2/3 → 완료, 보상 30 Shells (20 → 50)
+- [x] Fishmonger(Sell 5): 3/5 → 완료, 보상 40 Shells, 목표 비워짐
+- [x] 완료 토스트 표시 후 자동 소멸
+- [x] **중복 보상 방지**: 전부 완료 후 추가 사이클을 돌아도 판매액(15)만 증가, 보상 재지급 없음
+- [x] 이벤트 구독 구조 검증: FishService/EconomyService는 퀘스트를 전혀 모르고
+      QuestService만 Signal을 구독한다 (스펙 §33의 "퀘스트마다 스크립트 금지")
+- [x] 리스폰 유지 확인 (물고기 8마리)
+- [ ] 퀘스트 진행도 저장 — Phase 14 (현재는 서버 재시작 시 초기화)
 
 ## 환경 제약 (테스트 시 주의)
 
