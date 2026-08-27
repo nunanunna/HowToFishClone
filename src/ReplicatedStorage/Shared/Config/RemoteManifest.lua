@@ -13,6 +13,13 @@ local RemoteManifest: { [string]: { [string]: RemoteClassName } } = {
 		CastRelease = "RemoteEvent",
 		-- S→C: 낚시 상태 전이 통지 (인자: 상태 문자열)
 		StateChanged = "RemoteEvent",
+		-- C→S: 후킹 시도 (입질 창 안인지는 서버가 판정)
+		HookAttempt = "RemoteEvent",
+		-- C→S: 릴링 시작/중지
+		ReelStart = "RemoteEvent",
+		ReelStop = "RemoteEvent",
+		-- S→C: 라인 텐션 0~100
+		TensionChanged = "RemoteEvent",
 	},
 	Combat = {},
 	Inventory = {},
