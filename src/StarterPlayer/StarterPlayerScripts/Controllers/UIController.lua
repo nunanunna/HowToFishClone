@@ -1,0 +1,189 @@
+--!strict
+-- 최소 HUD. 화면을 최대한 비우고 낚시에 필요한 것만 띄운다 (스펙 §39~40).
+-- GUI는 인스턴스가 아니라 코드로 만든다 — .rbxl은 버전 관리 대상이 아니라서
+-- 인스턴스로 두면 저장소에 남지 않기 때문이다.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local GameConfig = require(Shared.Config.GameConfig)
+
+local FishingController = require(script.Parent.FishingController)
+
+local BAND_COLORS: { [string]: Color3 } = {
+	Safe = Color3.fromRGB(90, 200, 120),
+	Warning = Color3.fromRGB(235, 195, 70),
+	Danger = Color3.fromRGB(235, 80, 70),
+}
+
+-- 상태별 한 줄 안내. 화면에 문장을 늘어놓지 않고 지금 할 일만 보여준다.
+local HINTS: { [string]: string } = {
+	Idle = "마우스 왼쪽 버튼을 눌러 캐스트",
+	Charging = "놓으면 캐스트",
+	BobberFlying = "",
+	BobberFloating = "입질을 기다리는 중",
+	Biting = "지금 클릭!",
+	Hooked = "누르고 있으면 릴링 · 텐션 주의",
+}
+
+local UIController = {}
+
+local displayedTension = 0
+local targetTension = 0
+
+local function tensionBand(value: number): string
+	if value >= 80 then
+		return "Danger"
+	elseif value >= 50 then
+		return "Warning"
+	end
+	return "Safe"
+end
+
+local function build(parent: Instance)
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "GameUI"
+	gui.ResetOnSpawn = false -- 리스폰해도 HUD가 사라지면 안 된다
+	gui.IgnoreGuiInset = true
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+	-- 조준점 (1인칭 에임)
+	local reticle = Instance.new("Frame")
+	reticle.Name = "Reticle"
+	reticle.AnchorPoint = Vector2.new(0.5, 0.5)
+	reticle.Position = UDim2.fromScale(0.5, 0.5)
+	reticle.Size = UDim2.fromOffset(5, 5)
+	reticle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	reticle.BackgroundTransparency = 0.25
+	reticle.BorderSizePixel = 0
+	reticle.Parent = gui
+	local reticleCorner = Instance.new("UICorner")
+	reticleCorner.CornerRadius = UDim.new(1, 0)
+	reticleCorner.Parent = reticle
+
+	-- 입질 프롬프트
+	local bite = Instance.new("TextLabel")
+	bite.Name = "BitePrompt"
+	bite.AnchorPoint = Vector2.new(0.5, 0.5)
+	bite.Position = UDim2.fromScale(0.5, 0.38)
+	bite.Size = UDim2.fromOffset(120, 120)
+	bite.BackgroundTransparency = 1
+	bite.Font = Enum.Font.FredokaOne
+	bite.Text = "!"
+	bite.TextColor3 = Color3.fromRGB(255, 225, 90)
+	bite.TextScaled = true
+	bite.Visible = false
+	bite.Parent = gui
+	local biteStroke = Instance.new("UIStroke")
+	biteStroke.Thickness = 3
+	biteStroke.Color = Color3.fromRGB(40, 30, 0)
+	biteStroke.Parent = bite
+	local biteScale = Instance.new("UIScale")
+	biteScale.Parent = bite
+
+	-- 안내 한 줄
+	local hint = Instance.new("TextLabel")
+	hint.Name = "Hint"
+	hint.AnchorPoint = Vector2.new(0.5, 1)
+	hint.Position = UDim2.new(0.5, 0, 1, -58)
+	hint.Size = UDim2.fromOffset(460, 24)
+	hint.BackgroundTransparency = 1
+	hint.Font = Enum.Font.GothamMedium
+	hint.TextSize = 16
+	hint.TextColor3 = Color3.fromRGB(240, 240, 240)
+	hint.TextTransparency = 0.15
+	hint.Text = HINTS.Idle
+	hint.Parent = gui
+	local hintStroke = Instance.new("UIStroke")
+	hintStroke.Thickness = 2
+	hintStroke.Transparency = 0.4
+	hintStroke.Color = Color3.fromRGB(0, 0, 0)
+	hintStroke.Parent = hint
+
+	-- 텐션 바 (Hooked일 때만)
+	local tension = Instance.new("Frame")
+	tension.Name = "TensionBar"
+	tension.AnchorPoint = Vector2.new(0.5, 1)
+	tension.Position = UDim2.new(0.5, 0, 1, -28)
+	tension.Size = UDim2.new(0.26, 0, 0, 12)
+	tension.BackgroundColor3 = Color3.fromRGB(24, 26, 30)
+	tension.BackgroundTransparency = 0.25
+	tension.BorderSizePixel = 0
+	tension.Visible = false
+	tension.Parent = gui
+	local tensionCorner = Instance.new("UICorner")
+	tensionCorner.CornerRadius = UDim.new(0, 6)
+	tensionCorner.Parent = tension
+
+	local fill = Instance.new("Frame")
+	fill.Name = "Fill"
+	fill.Size = UDim2.fromScale(0, 1)
+	fill.BackgroundColor3 = BAND_COLORS.Safe
+	fill.BorderSizePixel = 0
+	fill.Parent = tension
+	local fillCorner = Instance.new("UICorner")
+	fillCorner.CornerRadius = UDim.new(0, 6)
+	fillCorner.Parent = fill
+
+	gui.Parent = parent
+	return gui, fill, tension, bite, biteScale, hint
+end
+
+function UIController:Start()
+	local player = Players.LocalPlayer
+	local playerGui = player:WaitForChild("PlayerGui")
+	local existing = playerGui:FindFirstChild("GameUI")
+	if existing then
+		existing:Destroy()
+	end
+
+	local _gui, fill, tensionBar, bite, biteScale, hint = build(playerGui)
+
+	local function applyState(state: string)
+		hint.Text = HINTS[state] or ""
+		tensionBar.Visible = (state == "Hooked")
+		local biting = (state == "Biting")
+		bite.Visible = biting
+		if biting then
+			biteScale.Scale = 1.35
+			TweenService:Create(biteScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+				Scale = 1,
+			}):Play()
+		end
+		if state ~= "Hooked" then
+			targetTension = 0
+			displayedTension = 0
+			fill.Size = UDim2.fromScale(0, 1)
+		end
+	end
+
+	applyState(FishingController.State)
+	FishingController.StateChanged:Connect(applyState)
+	FishingController.TensionChanged:Connect(function(value: number)
+		targetTension = value
+	end)
+
+	-- 서버 텐션은 0.1초 간격으로 오므로 그대로 반영하면 계단처럼 튄다. 프레임마다 보간한다.
+	RunService.Heartbeat:Connect(function(dt)
+		if not tensionBar.Visible then
+			return
+		end
+		local alpha = math.clamp(dt * 14, 0, 1)
+		displayedTension += (targetTension - displayedTension) * alpha
+		fill.Size = UDim2.fromScale(math.clamp(displayedTension / 100, 0, 1), 1)
+		fill.BackgroundColor3 = BAND_COLORS[tensionBand(displayedTension)]
+	end)
+
+	if GameConfig.Debug.Enabled then
+		-- 헤드리스 검증용: 렌더링이 없어 눈으로 볼 수 없으므로 값만 노출한다
+		_gui:SetAttribute("DebugTension", 0)
+		RunService.Heartbeat:Connect(function()
+			_gui:SetAttribute("DebugTension", math.floor(displayedTension + 0.5))
+		end)
+	end
+end
+
+return UIController

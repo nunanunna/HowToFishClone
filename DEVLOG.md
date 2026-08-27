@@ -160,3 +160,30 @@ Known Issues:
 Next:
 - Phase 4.5 — 최소 HUD (텐션 바 + 입질 프롬프트). 텐션은 게임 필의 핵심이라 Phase 5 전에 붙인다.
 - Phase 5 — 착지 물고기 플로핑 물리
+
+## 2026-08-27 — Phase 4.5: 최소 HUD
+
+Implemented:
+- UIController — GameUI를 코드로 생성한다. .rbxl은 버전 관리 대상이 아니라 인스턴스로 두면
+  저장소에 남지 않기 때문. 구성: Reticle(1인칭 조준점), BitePrompt("!" + 스케일 펄스),
+  Hint(상태별 한 줄), TensionBar(+Fill)
+- 텐션 바: Hooked일 때만 표시, 서버가 0.1초 간격으로 보내는 값을 Heartbeat 보간으로 부드럽게 추종,
+  Safe/Warning(50+)/Danger(80+) 색 전환, 세션 종료 시 숨김·리셋
+- FishingController에 StateChanged/TensionChanged 시그널 추가 (모듈 스코프 생성이라 기동 순서 무관)
+- ResetOnSpawn=false로 리스폰에도 HUD 유지
+- Debug 모드일 때 GameUI에 DebugTension 어트리뷰트를 써서 렌더링 없는 환경에서도 값 검증 가능
+
+Verified (Play 모드, 2026-08-27):
+- HUD 트리 4요소 생성, 상태별 힌트 전환 전부 확인
+- 입질 프롬프트 표시/숨김, 텐션 바 Fill 0 → 0.95, Safe→Warning→Danger 색 전환 전부 관측
+- 리스폰 후 HUD 유지, 한글 문자열 무결성 확인
+- 회귀: Phase 0(리모트 6+7), 1(눈오차 0.000, 이동 8.3), 3(물고기 8마리), 4(후킹→착지, 후킹→라인끊김) PASS
+- 런타임 에러 0
+
+Known Issues:
+- 실제 화면 렌더링은 이 환경에서 확인 불가 (NOT TESTED). 레이아웃/가독성은 실기기 확인 필요.
+- Cash/보유 아이템 표시는 Phase 8~9에서 인벤토리·경제와 함께 붙인다.
+- 낚싯줄(Beam), 낚싯대 뷰모델 없음 (연출 후순위)
+
+Next:
+- Phase 5 — 착지 물고기 플로핑 물리
