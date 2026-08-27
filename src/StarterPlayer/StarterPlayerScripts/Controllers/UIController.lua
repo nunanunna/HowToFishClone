@@ -17,6 +17,7 @@ local EconomyController = require(script.Parent.EconomyController)
 local InventoryController = require(script.Parent.InventoryController)
 local LoadoutController = require(script.Parent.LoadoutController)
 local QuestController = require(script.Parent.QuestController)
+local BossController = require(script.Parent.BossController)
 
 local BAND_COLORS: { [string]: Color3 } = {
 	Safe = Color3.fromRGB(90, 200, 120),
@@ -236,8 +237,49 @@ local function build(parent: Instance)
 	toastStroke.Color = Color3.fromRGB(10, 40, 20)
 	toastStroke.Parent = toast
 
+	-- 보스 체력바 (상단 중앙). 보스가 있을 때만 보인다.
+	local bossFrame = Instance.new("Frame")
+	bossFrame.Name = "BossBar"
+	bossFrame.AnchorPoint = Vector2.new(0.5, 0)
+	bossFrame.Position = UDim2.new(0.5, 0, 0, 24)
+	bossFrame.Size = UDim2.new(0.36, 0, 0, 16)
+	bossFrame.BackgroundColor3 = Color3.fromRGB(24, 20, 20)
+	bossFrame.BackgroundTransparency = 0.2
+	bossFrame.BorderSizePixel = 0
+	bossFrame.Visible = false
+	bossFrame.Parent = gui
+	local bossCorner = Instance.new("UICorner")
+	bossCorner.CornerRadius = UDim.new(0, 7)
+	bossCorner.Parent = bossFrame
+
+	local bossFill = Instance.new("Frame")
+	bossFill.Name = "Fill"
+	bossFill.Size = UDim2.fromScale(1, 1)
+	bossFill.BackgroundColor3 = Color3.fromRGB(215, 75, 60)
+	bossFill.BorderSizePixel = 0
+	bossFill.Parent = bossFrame
+	local bossFillCorner = Instance.new("UICorner")
+	bossFillCorner.CornerRadius = UDim.new(0, 7)
+	bossFillCorner.Parent = bossFill
+
+	local bossLabel = Instance.new("TextLabel")
+	bossLabel.Name = "Label"
+	bossLabel.AnchorPoint = Vector2.new(0.5, 1)
+	bossLabel.Position = UDim2.new(0.5, 0, 0, -2)
+	bossLabel.Size = UDim2.fromOffset(420, 22)
+	bossLabel.BackgroundTransparency = 1
+	bossLabel.Font = Enum.Font.FredokaOne
+	bossLabel.TextSize = 18
+	bossLabel.TextColor3 = Color3.fromRGB(245, 225, 220)
+	bossLabel.Text = ""
+	bossLabel.Parent = bossFrame
+	local bossLabelStroke = Instance.new("UIStroke")
+	bossLabelStroke.Thickness = 2.5
+	bossLabelStroke.Color = Color3.fromRGB(30, 10, 10)
+	bossLabelStroke.Parent = bossLabel
+
 	gui.Parent = parent
-	return gui, fill, tension, bite, biteScale, hint, heldItem, bag, cash, objective, toast
+	return gui, fill, tension, bite, biteScale, hint, heldItem, bag, cash, objective, toast, bossFrame, bossFill, bossLabel
 end
 
 function UIController:Start()
@@ -248,7 +290,8 @@ function UIController:Start()
 		existing:Destroy()
 	end
 
-	local _gui, fill, tensionBar, bite, biteScale, hint, heldItem, bag, cash, objective, toast = build(playerGui)
+	local _gui, fill, tensionBar, bite, biteScale, hint, heldItem, bag, cash, objective, toast,
+		bossBar, bossFill, bossLabel = build(playerGui)
 
 	local function applyState(state: string)
 		local offer = EconomyController.ShopOffer
@@ -330,6 +373,26 @@ function UIController:Start()
 	end
 	applyQuest()
 	QuestController.Changed:Connect(applyQuest)
+
+	local function applyBoss()
+		local info = BossController.Boss
+		bossBar.Visible = info ~= nil
+		if not info then
+			return
+		end
+		local ratio = info.MaxHealth > 0 and (info.Health / info.MaxHealth) or 0
+		bossFill.Size = UDim2.fromScale(math.clamp(ratio, 0, 1), 1)
+		-- 기절 상태를 색으로 알린다. 그때만 공격이 통하기 때문에 이게 가장 중요한 정보다.
+		if info.State == "Stunned" then
+			bossFill.BackgroundColor3 = Color3.fromRGB(240, 200, 70)
+			bossLabel.Text = ("%s — 기절! 지금 공격"):format(info.Name)
+		else
+			bossFill.BackgroundColor3 = Color3.fromRGB(215, 75, 60)
+			bossLabel.Text = ("%s (%d/%d)"):format(info.Name, info.Health, info.MaxHealth)
+		end
+	end
+	applyBoss()
+	BossController.Changed:Connect(applyBoss)
 
 	local toastToken = 0
 	QuestController.Completed:Connect(function(_questId: string, displayName: string)

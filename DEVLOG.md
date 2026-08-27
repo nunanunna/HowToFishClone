@@ -454,3 +454,59 @@ Known Issues:
 
 Next:
 - Phase 12 — Boss (Shellback: 돌진 → 지형 충돌 → 기절 → 공격 기회, 스펙 §34)
+
+## 2026-08-27 — Phase 12: Boss (Shellback)
+
+스펙 §34는 보스가 "HP만 높은 물고기가 아니라 하나의 물리 기믹"을 가질 것을 요구한다.
+Shellback의 공략은 HP를 깎는 것이 아니라 **돌진을 유도해 바위에 부딪히게 만드는 것**이고,
+그래서 Stunned 상태에서만 데미지가 들어간다.
+
+Implemented:
+- CombatService를 provider 등록 구조로 일반화 — 물고기든 보스든 "때릴 수 있는 것"을 등록한다.
+  CombatService는 무엇이 등록되는지 모르고, FishService/BossService가 각자 자신을 등록한다.
+  덕분에 CombatService의 FishService 직접 의존이 사라졌다(순환 require도 함께 해소)
+- BossDefinitions — Shellback (HP 300, 아레나 중심·반경, 바위 3개, 상태별 지속시간, 보상 250)
+- BossService — 상태 머신 Idle → Target → Charge → Impact → Stunned → Recover → Defeated.
+  Target 구간이 회피 준비 시간이고, 돌진 방향은 시작 시점에 고정되어 옆으로 피할 수 있다.
+  QuestService.AllCompleted를 구독해 해금하고, 처치 플래그를 보상보다 먼저 세워 중복 지급을 막는다
+- Combat.BossChanged 리모트 + BossController + HUD 상단 체력바(기절 시 색·문구 전환)
+- Debug 모드 전용 DebugBossBridge — 보스는 퀘스트 3개를 끝내야 생성되므로 반복 검증이 너무 느렸다.
+  DebugInputBridge와 같은 패턴으로 강제 생성/제거를 노출했다
+
+Fixed during verification (테스트가 잡은 실제 결함 5건):
+1. **플레이어 감지를 아레나 중앙 기준으로 재서**, 보스가 경계까지 돌진해 나온 뒤 바로 옆(7스터드)의
+   플레이어를 무시했다 → 보스 자신 기준(DETECT_RANGE 60)으로 변경
+2. **보스가 경계에 갇혀 모든 돌진이 즉시 무효화**됐다(기믹 자체가 작동 안 함) →
+   Idle 중 중앙으로 복귀하는 로직 + 경계 도달 시 위치 클램프 추가
+3. ROCK_HIT_LOOKAHEAD 7이 커서 **보스가 바위에서 6스터드 떨어진 채 멈췄다**(부딪힌 것처럼 보이지 않고
+   기절한 보스까지 달려가는 거리도 늘어남) → 1.5로 줄여 간격 0.8스터드
+4. **기절 4.5초가 접근 시간에 다 소모되어 공격 기회가 실재하지 않았다** →
+   바위 유도 구조상 플레이어는 항상 보스 반대편에 있으므로 이동 시간을 감안해 7초로
+5. **근접 무기가 큰 보스에 영원히 닿지 않았다** — 사거리를 파트 중심까지 재면
+   보스 반지름 6.5 + 캐릭터 반지름 때문에 표면에 붙어도 Paddle 사거리 9를 넘는다 →
+   CombatService의 거리 판정을 **표면 거리**로 변경 (물고기는 작아 영향 없음)
+- 부수: nearestPlayerInArena → nearestPlayer 치환이 호출부 2곳을 놓쳐 Heartbeat가 매 프레임 에러.
+  replace_all 적용 후에는 script_grep으로 잔여 참조를 확인할 것
+
+Verified (Play 모드, 2026-08-27):
+- 해금: 퀘스트 3개 완료 시 생성, 미완료 시 미생성
+- 상태 사이클 3회 이상 관측, 바위 충돌 간격 0.8스터드
+- 비기절 상태 공격 → 명중 0 / 기절 중 12회 타격 전부 명중 (300 → 36)
+- 처치: 보상 250 Shells, 보스바 숨김, 파트 제거, 재생성 시 초기화
+- 넉백: 속도 75로 46.5스터드 밀려나되 HP 100 유지 (스펙 §36 friendly physics)
+- 회귀: Phase 0~11 PASS, 런타임 에러 0
+
+공략 구조 확인:
+테스트 과정 자체가 의도된 게임플레이를 증명했다 — 바위 뒤에서 유도해야 부딪히고,
+그 바위가 시야·경로를 막으므로 기절 후 우회해서 접근해야 한다. 직선 접근은 바위에 막힌다.
+"관찰 → 회피 → 물리 사고 → 공격 기회"가 실제로 위치 선정을 요구한다.
+
+Known Issues:
+- 보스 진행 플래그가 저장되지 않는다 (서버 재시작 시 초기화) — Phase 14
+- 여러 플레이어 동시 보스전 미검증 (멀티클라이언트 불가) — Phase 13
+- 보스는 단색 블록. 게 형태 모델·돌진 연출·충돌 FX 없음 (아트 후순위)
+- 트릭 시스템(스펙 §25)은 여전히 미구현
+
+Next:
+- Phase 13 — Multiplayer hardening (스펙 §MULTIPLAYER TESTS의 동시성 시나리오)
+- Phase 14 — Data persistence (DataStore, 버전 스키마, autosave, BindToClose)

@@ -27,6 +27,8 @@ local RemoteManifest: { [string]: { [string]: RemoteClassName } } = {
 		RequestAttack = "RemoteEvent",
 		-- S→C: 공격 결과 (FX/피드백용). 인자: hit(boolean), 대상 위치 Vector3?
 		AttackResult = "RemoteEvent",
+		-- S→C: 보스 상태 (없으면 nil). 인자: { Name, Health, MaxHealth, State }
+		BossChanged = "RemoteEvent",
 	},
 	Inventory = {
 		-- C→S: 장착 요청 (인자: 도구 Id). 소유 여부는 서버가 검증

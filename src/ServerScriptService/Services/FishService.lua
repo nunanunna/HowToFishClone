@@ -11,6 +11,7 @@ local Log = require(Shared.Utils.Log)
 local Signal = require(Shared.Utils.Signal)
 local FishDefinitions = require(Shared.Definitions.FishDefinitions)
 
+local CombatService = require(script.Parent.CombatService)
 local FishingService = require(script.Parent.FishingService)
 
 local TAG = "FishService"
@@ -851,6 +852,20 @@ end
 function FishService:Start()
 	FishingService.SetHookHandler(tryHook)
 	FishingService.SetFishReleaseHandler(releaseHooked)
+
+	-- 공격 대상으로 자신을 등록한다. CombatService는 물고기를 따로 알지 못한다.
+	CombatService.RegisterDamageable({
+		GetFolder = function()
+			return workspace:FindFirstChild("Fish")
+		end,
+		Resolve = function(part: BasePart): string?
+			local id = FishService.FindAttackable(part)
+			return id
+		end,
+		ApplyDamage = function(id: string, damage: number, knockback: Vector3, attacker: Player)
+			return FishService.ApplyDamage(id, damage, knockback, attacker)
+		end,
+	})
 
 	local folder = workspace:FindFirstChild("FishingZones")
 	if folder then
