@@ -1,23 +1,27 @@
 # Current Phase
 
-Phase 5 — Landed fish physics (다음 작업)
+Phase 6 — Grab and Throw (다음 작업)
 
 # Current Goal
 
-착지한 물고기가 물리적으로 퍼덕이게 만든다. 스펙이 "게임의 핵심 코미디 요소"라고 못박은 부분이다.
+퍼덕이는 물고기를 집어 들고 던진다. 스펙 §21~22.
 
-1. Landed 전이 시 물고기를 Unanchored로 전환 (CustomPhysicalProperties로 Mass 반영)
-2. FishDefinitions.Physics의 FlopPower / FlopIntervalMin~Max로 주기적 임펄스 + 회전
-3. 속도/각속도 클램프 — 무한 비행, 맵 관통, 서버 폭주 금지 (스펙 §20)
-4. 물 위로 다시 들어가면? 일단 육지에 남는 것으로 두고, 존 안으로 떨어지면 도로 헤엄치게 할지는 Phase 6에서 판단
-5. 네트워크 소유권: 보상 대상 물체이므로 서버 소유 유지 (SetNetworkOwner(nil))
+1. Interaction 리모트 추가 (RemoteManifest): GrabRequest / ReleaseRequest, ThrowCharge / ThrowRelease
+2. 서버 검증: 거리, 시야, 물고기 상태(Landed만 잡기 가능), 이미 다른 플레이어가 들고 있지 않은지,
+   물고기 ID 유효성. 한 물고기는 동시에 한 명만 소유 (중복 보상 원천 차단)
+3. 잡기: 완전 Weld 금지. AlignPosition + AlignOrientation으로 손 앞에 끌어당겨
+   "어설프게 흔들리는 물체를 들고 있는 느낌"을 남길 것 (스펙 §21이 명시)
+4. 물고기 상태 Carried 추가. 플레이어 사망/퇴장/거리 초과 시 자동 해제
+5. 던지기: PrimaryAction 홀드로 차지(서버 계측), 릴리스 시 임펄스. 상태 Thrown → 착지 후 다시 Landed
 
-검증: Landed 물고기가 실제로 위치/회전이 변하는지, 속도가 클램프 안에 있는지,
-일정 시간 후에도 맵 밖으로 나가지 않는지, 여러 마리 동시 플로핑 시 성능(물리 물고기 수 < 40).
+주의:
+- 잡은 물고기의 네트워크 소유권을 플레이어에게 넘길지 서버 유지할지 판단 필요.
+  보상 물체라 스펙 §44는 서버 권위 강화를 요구하지만, 서버 소유면 들었을 때 반응이 둔할 수 있다.
+  먼저 서버 소유로 구현해 체감을 보고, 둔하면 소유권 이양 + 위치/속도 검증을 추가할 것.
+- InputController에 Interact 액션(E)이 이미 있다. 잡기는 여기에 연결.
 
-# 그 다음
-
-Phase 6 — Grab/Throw (AlignPosition/AlignOrientation으로 들고 던지기)
+검증: 잡기/놓기/던지기 동작, 두 세션이 같은 물고기를 잡으려 할 때 하나만 성공,
+사망·퇴장 시 해제, 리모트 스팸 거부, 던진 물고기가 다시 Landed로 복귀.
 
 # Blockers
 
@@ -31,6 +35,7 @@ None
 - Phase 3 — Fish AI (2026-08-27 검증·푸시)
 - Phase 4 — Hook and Reel (2026-08-27 검증·푸시)
 - Phase 4.5 — 최소 HUD (2026-08-27 검증·푸시)
+- Phase 5 — Landed fish physics (2026-08-27 검증·푸시)
 
 # 인수인계 노트
 
@@ -38,9 +43,10 @@ None
 - 개발 환경 제약과 테스트 하네스 사용법은 TESTS.md 하단 참조. 특히 브리지 입력 후 서버 상태를 기다릴 것.
 - UI는 인스턴스로 만들지 말고 UIController에서 코드로 생성할 것 (.rbxl은 git에 없음).
 - 입력은 InputController만 사용. 낚시 입력은 상태별로 의미가 다르다
-  (Idle=캐스트 / Biting·Floating=후킹 / Hooked=릴링).
+  (Idle=캐스트 / Biting·Floating=후킹 / Hooked=릴링). Phase 6에서 Carried 상태 분기가 추가된다.
 - 세션 상태는 FishingService, 물고기 상태는 FishService가 각각 단일 진실.
   두 서비스는 핸들러 등록 + 공개 Notify API로만 연결한다 (순환 require 금지).
 - 물고기는 Workspace.Fish 아래 파트, 어트리뷰트 FishId/SpeciesId/State.
-  현재 Landed 물고기는 지면에 Anchored로 남는다 — Phase 5가 여기를 이어받는다.
+  Landed 물고기는 물리 활성 상태로 퍼덕이며, 네트워크 소유권은 서버가 쥐고 있다.
+- 물리 튜닝 상수는 FishService 상단에 모여 있고 각각 근거가 주석에 있다. 만지기 전에 읽을 것.
 - 테스트 수역: Workspace.FishingZones.TestPond (수면 y=2, FishPopulation=8).
