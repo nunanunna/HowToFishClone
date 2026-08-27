@@ -98,3 +98,28 @@ Known Issues:
 
 Next:
 - Phase 3 — Fish AI (FishDefinitions, 서버 스폰/스티어링, 상태머신 Swimming/Interested/Biting)
+
+## 2026-08-27 — Phase 3: Fish AI
+
+Implemented:
+- Shared/Definitions/FishDefinitions — MVP 5종 (TinyFin/Rockfish/BlueClaw/LongEel + GoldenTinyFin 희귀),
+  spec 데이터 형태(BaseValue, SpawnWeight, Bite MinWait/MaxWait, Movement, Fishing, Physics, Appearance)
+- FishService (서버) — 존 어트리뷰트(FishPopulation) 기반 스폰, GUID FishId,
+  상태머신 Swimming(랜덤워크 스티어링+깊이 선호+경계 선회)/Interested(찌 접근 1.6배속)/Biting(0.4~1.2초 창),
+  찌별 입질 예약(가중치 후보 선택 + 종별 MinWait~MaxWait), 도주 후 5초 재입질 쿨다운
+- FishingService 연동 API — GetFloatingBobbers / NotifyBiteStart / NotifyBiteEnd, 세션에 "Biting" 상태 추가
+- LOD: 물고기는 전부 Anchored + CFrame 갱신만 (물리 시뮬레이션 0마리, 성능 예산 <40 충족)
+
+Verified (Play 모드, 2026-08-27):
+- 스폰 8마리 전부 존 안, 3초 배회 후에도 존 이탈 0
+- 캐스트 4초 만에 풀 사이클: 관심 → 접근 → 입질 시작(세션 Biting) → 창 만료 도주(세션 BobberFloating) → 재입질 → 15초 타임아웃 회수
+- 입질 중 찌 회수 엣지: 물고기 Swimming 복귀, no-op NotifyBiteEnd 안전
+- 서버·클라 상태 로그 완전 일치, 런타임 에러 0
+- 회귀: Phase 0/1/2 PASS (부트, 캐스팅, 이동/카메라)
+
+Known Issues:
+- LongEel(MaxWait 11초) 선택 시 입질 전에 15초 부유 타임아웃과 겹칠 수 있음 — Phase 4에서 타임아웃/대기 밸런스 조정
+- 물고기 시각은 단색 블록 플레이스홀더 (아트는 후순위)
+
+Next:
+- Phase 4 — Hook/Reel (입질 창 내 PrimaryAction=후킹, Hooked 상태, 릴링/텐션, 물고기 육지 끌어내기)

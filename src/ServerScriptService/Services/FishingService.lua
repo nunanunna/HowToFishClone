@@ -82,7 +82,7 @@ local function onChargeStart(player: Player)
 		return
 	end
 	-- 찌가 나가 있으면 회수 후 새 차지 허용 (릴링은 Phase 4)
-	if session.state == "BobberFlying" or session.state == "BobberFloating" then
+	if session.state == "BobberFlying" or session.state == "BobberFloating" or session.state == "Biting" then
 		destroyBobber(session)
 		setState(player, session, "Idle")
 	end
@@ -169,6 +169,37 @@ local function stepBobbers()
 				end
 			end
 		end
+	end
+end
+
+-- FishService 연동 API ---------------------------------------------------------
+
+-- 부유 중(입질 대기)인 찌 목록
+function FishingService.GetFloatingBobbers(): { { player: Player, bobber: BasePart } }
+	local list = {}
+	for player, session in pairs(sessions) do
+		if session.state == "BobberFloating" and session.bobber then
+			table.insert(list, { player = player, bobber = session.bobber })
+		end
+	end
+	return list
+end
+
+-- 물고기 입질 시작. 세션이 입질 가능 상태일 때만 true.
+function FishingService.NotifyBiteStart(player: Player): boolean
+	local session = sessions[player]
+	if not session or session.state ~= "BobberFloating" then
+		return false
+	end
+	setState(player, session, "Biting")
+	return true
+end
+
+-- 입질 종료(후킹 실패/물고기 도주). 찌는 부유 유지.
+function FishingService.NotifyBiteEnd(player: Player)
+	local session = sessions[player]
+	if session and session.state == "Biting" then
+		setState(player, session, "BobberFloating")
 	end
 end
 
