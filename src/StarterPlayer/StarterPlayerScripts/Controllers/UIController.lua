@@ -13,6 +13,7 @@ local GameConfig = require(Shared.Config.GameConfig)
 
 local FishingController = require(script.Parent.FishingController)
 local InteractionController = require(script.Parent.InteractionController)
+local InventoryController = require(script.Parent.InventoryController)
 local LoadoutController = require(script.Parent.LoadoutController)
 
 local BAND_COLORS: { [string]: Color3 } = {
@@ -155,8 +156,28 @@ local function build(parent: Instance)
 	heldStroke.Color = Color3.fromRGB(0, 0, 0)
 	heldStroke.Parent = heldItem
 
+	-- 가방 (좌하단). 슬롯 그리드 대신 한 줄로 — 화면을 비우라는 스펙 §39/§40을 따른다.
+	local bag = Instance.new("TextLabel")
+	bag.Name = "Bag"
+	bag.AnchorPoint = Vector2.new(0, 1)
+	bag.Position = UDim2.new(0, 20, 1, -18)
+	bag.Size = UDim2.fromOffset(420, 22)
+	bag.BackgroundTransparency = 1
+	bag.Font = Enum.Font.GothamMedium
+	bag.TextSize = 15
+	bag.TextXAlignment = Enum.TextXAlignment.Left
+	bag.TextColor3 = Color3.fromRGB(235, 235, 235)
+	bag.TextTransparency = 0.25
+	bag.Text = ""
+	bag.Parent = gui
+	local bagStroke = Instance.new("UIStroke")
+	bagStroke.Thickness = 2
+	bagStroke.Transparency = 0.5
+	bagStroke.Color = Color3.fromRGB(0, 0, 0)
+	bagStroke.Parent = bag
+
 	gui.Parent = parent
-	return gui, fill, tension, bite, biteScale, hint, heldItem
+	return gui, fill, tension, bite, biteScale, hint, heldItem, bag
 end
 
 function UIController:Start()
@@ -167,7 +188,7 @@ function UIController:Start()
 		existing:Destroy()
 	end
 
-	local _gui, fill, tensionBar, bite, biteScale, hint, heldItem = build(playerGui)
+	local _gui, fill, tensionBar, bite, biteScale, hint, heldItem, bag = build(playerGui)
 
 	local function applyState(state: string)
 		if InteractionController.IsCarrying() then
@@ -207,6 +228,23 @@ function UIController:Start()
 	end
 	applyEquipped()
 	LoadoutController.EquippedChanged:Connect(applyEquipped)
+
+	local function applyInventory()
+		local names = {}
+		for i = 1, InventoryController.Capacity do
+			local entry = InventoryController.Slots[i]
+			if entry then
+				table.insert(names, entry.DisplayName)
+			end
+		end
+		if #names == 0 then
+			bag.Text = ("가방 0/%d"):format(InventoryController.Capacity)
+		else
+			bag.Text = ("가방 %d/%d · %s"):format(#names, InventoryController.Capacity, table.concat(names, ", "))
+		end
+	end
+	applyInventory()
+	InventoryController.Changed:Connect(applyInventory)
 	FishingController.TensionChanged:Connect(function(value: number)
 		targetTension = value
 	end)

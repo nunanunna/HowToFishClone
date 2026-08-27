@@ -658,6 +658,95 @@ function FishService.GetDisplayName(fishId: string): string?
 	return fish and FishDefinitions[fish.speciesId].DisplayName or nil
 end
 
+-- InventoryService 연동 API ---------------------------------------------------
+-- 스펙이 명시적으로 금지하는 것: 같은 보상 물고기가 월드와 인벤토리에 동시에 존재하는 것.
+-- 그래서 회수와 재생성은 반드시 이 두 함수만 거치고, 둘 다 fishes 테이블을 먼저 조작한다.
+
+export type FishRecord = {
+	id: string,
+	speciesId: string,
+	defeated: boolean,
+}
+
+-- 월드에서 완전히 제거하고 기록을 돌려준다. 이미 회수된 물고기는 nil을 반환한다.
+function FishService.ConsumeForInventory(fishId: string, player: Player): FishRecord?
+	local fish = fishes[fishId]
+	if not fish then
+		return nil -- 이미 누군가 회수했다
+	end
+	-- 제압된 물고기만 가방에 들어간다 (스펙의 Grab → Defeat → Store 순서)
+	if fish.state ~= "Defeated" then
+		return nil
+	end
+	if fish.carrier ~= nil and fish.carrier ~= player then
+		return nil -- 남이 들고 있다
+	end
+
+	-- 테이블에서 먼저 지운다. 같은 프레임의 중복 요청이 같은 물고기를 두 번 가져갈 수 없다.
+	fishes[fishId] = nil
+	local record: FishRecord = {
+		id = fish.id,
+		speciesId = fish.speciesId,
+		defeated = true,
+	}
+	fish.part:Destroy()
+	Log.debug(TAG, ("%s 회수 → 가방"):format(FishDefinitions[fish.speciesId].DisplayName))
+	return record
+end
+
+-- 가방에서 꺼내 월드에 되돌린다. 같은 Id가 이미 월드에 있으면 거부한다(복제 방지).
+function FishService.SpawnFromRecord(record: FishRecord, position: Vector3): BasePart?
+	if fishes[record.id] then
+		Log.warn(TAG, "이미 월드에 있는 물고기를 다시 꺼내려 함: " .. record.id)
+		return nil
+	end
+	local def = FishDefinitions[record.speciesId]
+	if not def then
+		return nil
+	end
+
+	local part = Instance.new("Part")
+	part.Name = "Fish_" .. record.speciesId
+	part.Size = def.Appearance.Size
+	local base = def.Appearance.Color
+	part.Color = record.defeated and Color3.new(base.R * 0.45, base.G * 0.45, base.B * 0.45) or base
+	part.Material = Enum.Material.SmoothPlastic
+	part.CanCollide = true
+	part.CanQuery = true
+	part.Position = position
+	part:SetAttribute("FishId", record.id)
+	part:SetAttribute("SpeciesId", record.speciesId)
+	part:SetAttribute("State", "Defeated")
+	part.Parent = workspace:FindFirstChild("Fish") or workspace
+
+	local zone = workspace:FindFirstChild("FishingZones")
+	local anyZone = zone and zone:FindFirstChildWhichIsA("BasePart")
+	local fish: Fish = {
+		id = record.id,
+		speciesId = record.speciesId,
+		part = part,
+		zone = anyZone or part, -- Defeated는 존을 쓰지 않지만 타입을 채운다
+		state = "Defeated",
+		heading = 0,
+		targetDepthOffset = -1,
+		nextWanderAt = 0,
+		rebiteBlockedUntil = math.huge,
+		nextSurgeAt = 0,
+		surgeUntil = 0,
+		slackSeconds = 0,
+		nextFlopAt = math.huge,
+		health = 0,
+		stunUntil = 0,
+	}
+	fishes[record.id] = fish
+
+	local volume = math.max(part.Size.X * part.Size.Y * part.Size.Z, 0.001)
+	part.CustomPhysicalProperties =
+		PhysicalProperties.new(math.clamp(def.Physics.Mass / volume, 0.01, 100), FLOP_FRICTION, FLOP_ELASTICITY, 1, 1)
+	part:SetNetworkOwner(nil)
+	return part
+end
+
 -- CombatService 연동 API ------------------------------------------------------
 
 -- 때릴 수 있는 대상인지. 물속 물고기와 남이 들고 있는 물고기는 제외한다.

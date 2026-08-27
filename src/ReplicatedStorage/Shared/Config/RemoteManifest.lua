@@ -33,6 +33,12 @@ local RemoteManifest: { [string]: { [string]: RemoteClassName } } = {
 		Equip = "RemoteEvent",
 		-- S→C: 현재 장착 통지 (인자: 도구 Id)
 		EquipChanged = "RemoteEvent",
+		-- C→S: 근처/들고 있는 제압된 물고기를 가방에 넣기
+		StoreRequest = "RemoteEvent",
+		-- C→S: 슬롯에서 꺼내 월드에 놓기 (인자: 슬롯 번호)
+		DropFromInventory = "RemoteEvent",
+		-- S→C: 가방 상태 통지 (인자: 슬롯 배열)
+		InventoryChanged = "RemoteEvent",
 	},
 	Economy = {},
 	Quest = {},
