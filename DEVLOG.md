@@ -67,3 +67,34 @@ Known Issues:
 
 Next:
 - Phase 2 — 캐스팅 (RodDefinitions, FishingService 상태머신, Bobber 물리, 서버 검증)
+
+## 2026-08-27 — Phase 2: Fishing Casting
+
+Implemented:
+- Shared/Definitions/RodDefinitions — Basic Rod (Forward 80, Vertical 40, MaxCharge 1.2s, 쿨다운 1s, 라인 150)
+- RemoteManifest.Fishing — ChargeStart / CastRelease / StateChanged
+- FishingService (서버) — 세션별 상태머신(Idle→Charging→BobberFlying→BobberFloating),
+  차지 시간 서버 계측(클라 파워값 불신), 방향 인자 검증(타입/NaN/영벡터), 캐스트 쿨다운,
+  찌 서버 소유(SetNetworkOwner nil), FishingZones AABB 수역 판정 + 수면 부유,
+  부유 15초 타임아웃/킬플레인/최대 라인 거리 회수, PlayerRemoving 정리
+- FishingController (클라) — PrimaryAction 홀드→ChargeStart, 릴리스→CastRelease(카메라 방향), 상태 로그
+- Workspace.FishingZones.TestPond — 테스트 수역 (120×6×80, 수면 y=2, 스폰 남쪽)
+
+Fixed during verification:
+- ChargeStart가 쿨다운 검사 전에 찌를 회수해 "쿨다운 중 재차지 시도가 찌만 날리는" 사고 →
+  쿨다운 검사를 최우선으로 이동 (수정 후 재검증 PASS)
+- Studio측 FishingController 로그 문자열 오타(냚시→낚시)
+
+Verified (Play 모드, 2026-08-27):
+- 풀 캐스트 경로 2회: 조준(브리지 Look) → 차지 → 릴리스 → 비행 → 착수 (찌 위치 y=2.00 정확)
+- 상태 전이 서버/클라 로그 일치, 런타임 에러 0
+- 악용 거부: CastRelease 스팸, 문자열/영벡터/NaN/nil 인자, ChargeStart 연타 — 찌 중복 생성 0
+- 부유 타임아웃 15초 회수 확인
+- 회귀: Phase 0 (Remotes 6+3), Phase 1 (눈 오차 0.000, 이동 8.1스터드) PASS
+
+Known Issues:
+- 라인 최대거리 회수는 사거리 문제로 미검증 (Phase 4에서)
+- 낚싯대 시각 모델/뷰모델 없음 (의도적 — 게임필 우선, 아트는 후순위)
+
+Next:
+- Phase 3 — Fish AI (FishDefinitions, 서버 스폰/스티어링, 상태머신 Swimming/Interested/Biting)
